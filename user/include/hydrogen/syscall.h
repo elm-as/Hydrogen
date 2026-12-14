@@ -46,7 +46,8 @@
 #define HY_SYS_SERVICE_CONNECT  26
 #define HY_SYS_UPTIME_MS   27
 #define HY_SYS_SHM_UNMAP   28
-#define HY_SYS_COUNT       29
+#define HY_SYS_AUDIO_WRITE 29 /* ADR 0014: 48 kHz, s16, stereo */
+#define HY_SYS_COUNT       30
 
 /* chan_recv flags. */
 #define HY_NONBLOCK 1
@@ -142,6 +143,7 @@ struct hy_stat {
 #define HY_ECHILD  10 /* no child process to wait for */
 #define HY_EAGAIN  11 /* try again (would block) */
 #define HY_ENOMEM  12 /* out of memory */
+#define HY_ENODEV  19 /* no such device */
 #define HY_EFAULT  14 /* bad user address */
 #define HY_EBUSY   16 /* resource busy */
 #define HY_EEXIST  17 /* already exists */

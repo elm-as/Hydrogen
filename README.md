@@ -64,11 +64,15 @@ Les applications :
 
 ### Et il fait tourner DOOM
 
-Le bouton **DOOM** lance le vrai moteur (DoomGeneric) dans une fenêtre du bureau, avec les niveaux libres de [Freedoom](https://freedoom.github.io). Flèches pour bouger, Ctrl pour tirer, Espace pour ouvrir les portes, Échap pour le menu.
+Le bouton **DOOM** lance le vrai moteur (DoomGeneric) dans une fenêtre du bureau, avec les niveaux libres de [Freedoom](https://freedoom.github.io). Flèches pour bouger, Ctrl pour tirer, Espace pour ouvrir les portes, Échap pour le menu. Et avec le son : les tirs, les portes, les monstres (la musique viendra plus tard).
 
 ![DOOM dans Hydrogen](docs/images/doom.png)
 
 Pour y arriver, Hydrogen a appris à sauvegarder les registres de calcul à virgule (FPU/SSE) de chaque programme, et s'est doté de **hylibc**, une petite bibliothèque C maison (`printf`, `malloc`, `fopen`...). Le moteur de DOOM est compilé tel quel, sans une ligne modifiée.
+
+### Il a du son
+
+Hydrogen pilote une carte son **AC'97** (celle de QEMU, et de beaucoup de PC des années 2000) : 48 kHz, 16 bits, stéréo. Tapez `musique` pour entendre « Au clair de la lune ». Avec `make run`, le son sort des haut-parleurs du PC.
 
 ### Son propre langage, en français
 
@@ -151,7 +155,7 @@ Le détail de chaque test et les résultats sont dans [`docs/TESTING.md`](docs/T
 | H6 | Graphisme, fenêtres, souris | ✅ |
 | H7 | **Le langage Hydrogen**, en français façon algorithme | ✅ |
 | H8 | **DOOM** : FPU/SSE, bibliothèque C, DoomGeneric et Freedoom | ✅ |
-| H9 | Maturité : son, réseau, multicœur, compilateur qui se compile lui-même | |
+| H9 | Maturité : **son** ✅, réseau, multicœur, compilateur qui se compile lui-même | en cours |
 
 Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : démarrer aussi en BIOS sur de vieilles machines (issue #6).
 

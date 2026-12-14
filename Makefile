@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-edit test-doom test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-edit test-doom test-audio test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -111,7 +111,7 @@ $(LIMINE_STAMP):
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
 USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
-             gui clock term paint viewer hy edit fputest
+             gui clock term paint viewer hy edit fputest musique
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -167,18 +167,19 @@ DOOM_SRCS := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loo
     r_data r_draw r_main r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff \
     s_sound tables v_video wi_stuff w_checksum w_file w_main w_wad z_zone w_file_stdc \
     i_input i_video doomgeneric
-DOOM_OBJS := $(patsubst %,$(UOBJ)/doom/%.o,$(DOOM_SRCS)) $(UOBJ)/doom/doomgeneric_hydrogen.o
+DOOM_OBJS := $(patsubst %,$(UOBJ)/doom/%.o,$(DOOM_SRCS)) $(UOBJ)/doom/doomgeneric_hydrogen.o \
+    $(UOBJ)/doom/i_hydrogen_sound.o
 # Third-party code, unmodified: its warnings are not ours to fix (-w).
 DCFLAGS := --target=x86_64-unknown-none-elf -std=gnu99 \
     -ffreestanding -nostdinc -isystem $(CLANG_RESOURCE_DIR)/include \
     -fno-stack-protector -fno-pic -fno-pie -fno-omit-frame-pointer \
-    -fno-asynchronous-unwind-tables -fno-unwind-tables -O2 -g -w \
-    -ffile-prefix-map=$(CURDIR)=. -DNORMALUNIX -D_DEFAULT_SOURCE \
-    -I user/libc/include -I user/lib -I user/include -I $(DOOM_DIR) -MMD -MP
+    -fno-asynchronous-unwind-tables -fno-unwind-tables -O2 -g \
+    -ffile-prefix-map=$(CURDIR)=. -DNORMALUNIX -D_DEFAULT_SOURCE -DFEATURE_SOUND \
+    -I user/libc/include -I user/lib -I user/include -I $(DOOM_DIR) -I user/apps/doom/shim -MMD -MP
 $(UOBJ)/doom/%.o: $(DOOM_DIR)/%.c
 	@mkdir -p $(@D)
-	$(CC) $(DCFLAGS) -c $< -o $@
-$(UOBJ)/doom/doomgeneric_hydrogen.o: user/apps/doom/doomgeneric_hydrogen.c
+	$(CC) $(DCFLAGS) -w -c $< -o $@
+$(UOBJ)/doom/doomgeneric_hydrogen.o $(UOBJ)/doom/i_hydrogen_sound.o: $(UOBJ)/doom/%.o: user/apps/doom/%.c
 	@mkdir -p $(@D)
 	$(CC) $(DCFLAGS) -Wall -Wextra -Werror -c $< -o $@
 DOOM_RT := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/wmclient.o \
@@ -338,6 +339,9 @@ test-edit: $(ISO) $(MKFAT32)
 test-doom: $(ISO) $(MKFAT32)
 	tools/test-doom.sh $(ISO) $(MKFAT32) $(BUILD)/doomtest
 
+test-audio: $(ISO) $(MKFAT32)
+	tools/test-audio.sh $(ISO) $(MKFAT32) $(BUILD)/audio
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -345,7 +349,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-shell test-gui test-lang test-edit test-doom test-gdb test-negative test-repro
+      test-fs test-shell test-gui test-lang test-edit test-doom test-audio test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:

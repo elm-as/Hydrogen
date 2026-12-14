@@ -151,6 +151,11 @@ long hy_service_connect(const char *name)
     return hy_syscall1(HY_SYS_SERVICE_CONNECT, (long)name);
 }
 
+long hy_audio_write(const void *samples, size_t len)
+{
+    return hy_syscall3(HY_SYS_AUDIO_WRITE, (long)samples, (long)len, 0);
+}
+
 uint64_t hy_uptime_ms(void)
 {
     return (uint64_t)hy_syscall0(HY_SYS_UPTIME_MS);
