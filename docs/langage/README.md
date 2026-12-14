@@ -12,6 +12,10 @@ hydrogen$ hy /usr/share/exemples/factorielle.hy
 
 Les exemples sont dans `/usr/share/exemples/` : `bonjour`, `factorielle`, `fizzbuzz`, `tri`, `mystere` (un jeu), `erreur` et `division` (pour voir les messages d'erreur).
 
+## Écrire ses programmes dans Hydrogen
+
+Dans le bureau (`gui`), le bouton **Editeur** ouvre `/data/programme.hy` (ou `edit /chemin/fichier.hy`). Les flèches, Début, Fin, Suppr et Retour arrière servent à se déplacer et à corriger ; Entrée garde l'indentation de la ligne. **Ctrl+S** enregistre, **Ctrl+R** enregistre et lance le programme : sa sortie apparaît en bas, et pendant qu'il tourne, ce qu'on tape lui est envoyé ligne par ligne (pour `lire()`).
+
 ## Un programme
 
 ```
@@ -151,5 +155,5 @@ Les messages n'ont pas d'accents, parce que la police d'Hydrogen n'en a pas enco
 
 - les nombres à virgule (`réel`) ;
 - les tableaux de chaînes, les tableaux en paramètre ;
-- un éditeur de texte dans Hydrogen pour écrire ses programmes sur place (pour l'instant on écrit le fichier sur le PC, ou sur une ligne avec `write`) ;
+- arrêter un programme qui tourne en boucle depuis l'éditeur ;
 - la compilation en code machine.

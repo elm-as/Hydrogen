@@ -56,7 +56,8 @@ Les applications :
 - **Terminal** : le shell, dans une fenêtre ;
 - **Horloge** : le temps depuis le démarrage ;
 - **Dessin** : on dessine à la souris, et « Enregistrer » sauve le dessin sur le disque ;
-- **Images** : affiche une image, ici la Terre vue par Apollo 17.
+- **Images** : affiche une image, ici la Terre vue par Apollo 17 ;
+- **Éditeur** : pour écrire et lancer des programmes en langage Hydrogen (plus bas).
 
 ![La Terre vue par Apollo 17 dans le visualiseur](docs/images/terre.png)
 
@@ -85,6 +86,10 @@ fin
 ```
 
 ![Le langage Hydrogen dans le shell](docs/images/langage.png)
+
+Et on peut écrire ses programmes directement dans Hydrogen, avec l'**Éditeur** du bureau : coloration des mots-clés, numéros de ligne, Ctrl+S pour enregistrer, Ctrl+R pour lancer. La sortie s'affiche en bas, et on peut répondre aux `lire()` du programme.
+
+![L'éditeur](docs/images/editeur.png)
 
 Le guide complet est dans [`docs/langage/`](docs/langage/README.md).
 
@@ -146,7 +151,7 @@ Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : déma
 ```
 kernel/    le noyau (C17 + assembleur x86-64)
 lang/      le langage Hydrogen : compilateur et machine virtuelle
-user/      les programmes : init, sh, gui, term, paint, viewer, hy...
+user/      les programmes : init, sh, gui, term, paint, viewer, hy, edit...
 tools/     scripts de build et de test, outils pour le PC hôte
 tests/     tests unitaires exécutés sur le PC hôte
 assets/    images d'origine (licences dans docs/THIRD_PARTY.md)
