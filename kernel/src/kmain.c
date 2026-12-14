@@ -28,6 +28,7 @@
 #include "panic.h"
 #include "proc/proc.h"
 #include "arch/x86_64/ioapic.h"
+#include "drivers/ac97.h"
 #include "drivers/pci.h"
 #include "drivers/ps2kbd.h"
 #include "drivers/input.h"
@@ -279,6 +280,7 @@ static void mount_filesystems(void)
     }
 
     pci_init();
+    ac97_init();
     struct blockdev *disk = virtio_blk_init();
     if (disk == NULL) {
         kprintf("[vfs] no disk, /data not mounted\n");

@@ -64,6 +64,7 @@ long hy_poll(struct hy_pollfd *fds, size_t count, long timeout_ms);
 long hy_service_register(const char *name, int fd);
 long hy_service_connect(const char *name);
 uint64_t hy_uptime_ms(void);
+long hy_audio_write(const void *samples, size_t len); /* ADR 0014 */
 
 /* Small helpers. */
 int hy_streq(const char *a, const char *b);

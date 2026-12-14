@@ -14,6 +14,7 @@
 #include "proc/syscall.h"
 #include "console/tty.h"
 #include "console/console.h"
+#include "drivers/ac97.h"
 #include "drivers/input.h"
 #include "ipc/ipc.h"
 #include "fs/path.h"
@@ -611,6 +612,25 @@ static int64_t sys_shm_map(uint64_t fd)
     return (int64_t)base;
 }
 
+static int64_t sys_audio_write(uint64_t buf, uint64_t len)
+{
+    if (!ac97_present()) {
+        return -HY_ENODEV;
+    }
+    if (len == 0) {
+        ac97_write(NULL, 0);
+        return 0;
+    }
+    if (len > 65536) {
+        len = 65536;
+    }
+    if (!user_range_ok(buf, len, false)) {
+        return -HY_EFAULT;
+    }
+    size_t n = ac97_write((const void *)(uintptr_t)buf, (size_t)len);
+    return n > 0 ? (int64_t)n : RESTART_SLEEP;
+}
+
 static int64_t sys_shm_unmap(uint64_t addr)
 {
     struct process *p = sched_current()->process;
@@ -994,6 +1014,9 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
         break;
     case HY_SYS_SHM_UNMAP:
         ret = sys_shm_unmap(a0);
+        break;
+    case HY_SYS_AUDIO_WRITE:
+        ret = sys_audio_write(a0, a1);
         break;
     case HY_SYS_UPTIME_MS:
         ret = (int64_t)(timer_ticks() * (1000 / TIMER_HZ));

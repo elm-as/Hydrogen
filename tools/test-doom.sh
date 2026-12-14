@@ -31,7 +31,9 @@ fail() {
 
 rm -f "$pidfile" "$shot"
 : > "$log"
-HYDROGEN_DISK="$disk" "$here/qemu.sh" "$iso" headless \
+wav="$work/doom.wav"
+rm -f "$wav"
+HYDROGEN_AUDIODEV="wav,path=$(hydrogen_native_path "$wav")" HYDROGEN_DISK="$disk" "$here/qemu.sh" "$iso" headless \
     -pidfile "$(hydrogen_native_path "$pidfile")" \
     -monitor "tcp:127.0.0.1:$port,server=on,wait=off" \
     > "$log" 2> "$log.stderr" &
@@ -179,6 +181,7 @@ check_true "a new game replaced the title screen ($pct% changed)" [ "$pct" -gt 5
 # Walk forward and turn.
 mon "sendkey up 1500"; sleep 2
 mon "sendkey left 800"; sleep 1.5
+mon "sendkey ctrl 300"; sleep 1 # fire: the pistol makes a sound
 snap moved
 moved="${shots[-1]}"
 pct="$(differ "$level" "$moved")"
@@ -207,6 +210,17 @@ sleep 1
 exec 3>&-
 out="$(tr -d '\r' < "$log")"
 check_true "DOOM made its save directory on the disk" grep -qE '^\.savegame/$' <<<"$out"
+check_true "DOOM sound effects on" grep -qE '^\[doom\] sound effects on' <<<"$out"
+py="$(command -v python3 || command -v python)"
+loud="$("$py" -I - "$wav" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()[44:]
+d = d[:len(d) - len(d) % 2]
+s = struct.unpack('<%dh' % (len(d) // 2), d)
+print(sum(1 for v in s if abs(v) > 2000))
+PY
+)"
+check_true "the game made sounds ($loud loud samples recorded)" [ "${loud:-0}" -gt 10000 ]
 check_true "DOOM loaded Freedoom" grep -qE '^ adding /usr/share/doom/freedoom1\.wad$' <<<"$out"
 leaks="$(grep -cE '^\[proc\] only init left; leaked 0 frames, 0 heap bytes$' <<<"$out" || true)"
 check_true "no leak after the session" [ "$leaks" -ge 2 ]

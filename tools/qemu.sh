@@ -54,6 +54,22 @@ args=(
     -boot d
 )
 
+# Sound card (ADR 0014). HYDROGEN_AUDIODEV picks where its output goes,
+# e.g. "wav,path=out.wav" in tests; by default the PC speakers in run
+# mode and nowhere otherwise.
+if [ -n "${HYDROGEN_AUDIODEV:-}" ]; then
+    audiodev="$HYDROGEN_AUDIODEV"
+elif [ "$mode" = run ]; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) audiodev=dsound ;;
+        Darwin) audiodev=coreaudio ;;
+        *) audiodev=pa ;;
+    esac
+else
+    audiodev=none
+fi
+args+=(-audiodev "$audiodev,id=snd0" -device AC97,audiodev=snd0)
+
 case "$mode" in
     run)      args+=(-serial stdio) ;;
     headless) args+=(-display none -serial stdio) ;;

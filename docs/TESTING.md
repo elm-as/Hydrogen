@@ -164,3 +164,13 @@ Found on the way: two mistakes in the test itself (the bar button position, and 
 
 Full suite `hmake.cmd test`: rc=0 in 842 s, every target PASS. That run did not include `test-doom` yet (it was missing from the `test` list; added after). Then, on version 0.8.0-h8: `test-doom`, `test-boot` and `test-repro` PASS.
 Found on the way: the leak check counted kernel heap growth as a leak (fixed, see ADR 0013); DoomGeneric does not save its settings (upstream code disabled), so the test checks the save directory instead.
+
+### H9: sound (2026-12-14)
+
+| Target | Script | What it checks |
+|---|---|---|
+| `make test-audio` | `tools/test-audio.sh` | QEMU records the AC'97 output to a WAV while `musique` plays: AC'97 found, first note 515-531 Hz, 11 notes, 5-7 s of sound, no leak (6 checks). |
+
+`test-doom` now also records a WAV and checks that DOOM's sound effects are on and audible (11 checks).
+
+Full suite `hmake.cmd test`: rc=0 in 1467 s, every target PASS (test-doom and test-audio included).
