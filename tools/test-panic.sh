@@ -8,13 +8,15 @@
 # no-execute, write-protect, kernel stack overflow into the guard page
 # (double fault on the IST stack) and heap double free (H2).
 #
-# Usage: tools/test-panic.sh <kernel-elf> <limine-dir> <work-dir>
+# Usage: tools/test-panic.sh <kernel-elf> <limine-dir> <work-dir> [module.elf...]
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 kernel="${1:?usage: test-panic.sh <kernel-elf> <limine-dir> <work-dir>}"
 limine="${2:?}"
 work="${3:?}"
+shift 3
+modules=("$@") # user programs listed in limine.conf must be on the ISO
 
 mkdir -p "$work"
 failures=0
@@ -24,7 +26,7 @@ run_case() {
     local conf="$work/$name.conf" iso="$work/$name.iso"
 
     sed "s|^    path: .*|&\n    cmdline: hydrogen.test=$name|" "$here/../boot/limine.conf" > "$conf"
-    "$here/make-iso.sh" "$kernel" "$conf" "$limine" "$iso"
+    "$here/make-iso.sh" "$kernel" "$conf" "$limine" "$iso" "${modules[@]}"
 
     # A panic is the expected outcome; reaching BOOT_OK is the failure.
     if ! HYDROGEN_FAIL_MARKERS="HYDROGEN_BOOT_OK|HYDROGEN_BOOT_FAILED" \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that the ISO holds exactly the expected files: the Limine UEFI loader,
-# its config and license, and the Hydrogen kernel. Anything else (a foreign
+# its config and license, the Hydrogen kernel and its user programs. Anything else (a foreign
 # kernel, a stray initrd...) fails the check.
 # Usage: tools/check-iso.sh <iso>
 set -euo pipefail
@@ -17,6 +17,11 @@ expected="$(cat <<'EOF'
 /boot/limine/LICENSE
 /boot/limine/limine-uefi-cd.bin
 /boot/limine/limine.conf
+/boot/modules/badptr.elf
+/boot/modules/isolate.elf
+/boot/modules/ping.elf
+/boot/modules/pong.elf
+/boot/modules/spin.elf
 EOF
 )"
 

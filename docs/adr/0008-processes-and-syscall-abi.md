@@ -1,6 +1,6 @@
 # ADR 0008: Processes, Scheduling, System Call ABI and User Program ABI
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-14)
 - **Date:** 2026-12-14
 
 ## Context

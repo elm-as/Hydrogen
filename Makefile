@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.2.0-h2
+HYDROGEN_VERSION := 0.3.0-h3
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -60,7 +60,7 @@ KCFLAGS := \
     -O2 -g -ffile-prefix-map=$(CURDIR)=. \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
     -Wvla -Wpointer-arith -Wcast-qual -Wundef \
-    -I kernel/src -I third_party/limine-protocol -I third_party/font8x8 \
+    -I kernel/src -I user/include -I third_party/limine-protocol -I third_party/font8x8 \
     -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"' \
     -MMD -MP
 
@@ -73,8 +73,8 @@ KASM := $(sort $(shell find kernel/src -name '*.S'))
 KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
-.PHONY: all kernel iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-gdb \
+.PHONY: all kernel user iso run run-headless debug limine toolchain \
+        test test-host test-static test-boot test-fb test-panic test-user test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -99,8 +99,43 @@ $(KERNEL): $(KOBJS) kernel/linker.ld
 $(LIMINE_STAMP):
 	tools/fetch-limine.sh $(LIMINE_DIR)
 
-$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh
-	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@
+# ---- User programs (ADR 0008): static ELF64, project-owned runtime -------
+# No SSE/x87: H3 does not save FPU state across context switches yet.
+UOBJ := $(BUILD)/user
+USER_APPS := ping pong spin isolate badptr
+USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
+UCFLAGS := \
+    --target=x86_64-unknown-none-elf -std=c17 \
+    -ffreestanding -fno-builtin -nostdinc -isystem $(CLANG_RESOURCE_DIR)/include \
+    -fno-stack-protector -fno-pic -fno-pie -fno-omit-frame-pointer \
+    -fno-asynchronous-unwind-tables -fno-unwind-tables \
+    -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+    -O2 -g -ffile-prefix-map=$(CURDIR)=. \
+    -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
+    -I user/include -I user/lib -I kernel/src -MMD -MP
+ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o
+
+$(UOBJ)/lib/%.S.o: user/lib/%.S
+	@mkdir -p $(@D)
+	$(CC) --target=x86_64-unknown-none-elf -g -c $< -o $@
+$(UOBJ)/lib/%.o: user/lib/%.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -c $< -o $@
+# Pure library code shared with the kernel (no kernel dependencies).
+$(UOBJ)/lib/%.o: kernel/src/lib/%.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -c $< -o $@
+$(UOBJ)/apps/%.o: user/apps/%.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -c $< -o $@
+$(UOBJ)/%.elf: $(UOBJ)/apps/%.o $(ULIB_OBJS) user/link.ld
+	$(LD) -m elf_x86_64 -nostdlib -static --no-dynamic-linker --build-id=none \
+	    -z max-page-size=0x1000 -T user/link.ld $(ULIB_OBJS) $< -o $@
+
+user: $(USER_ELFS)
+
+$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh $(USER_ELFS)
+	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@ $(USER_ELFS)
 	@echo "iso: $@ ($$(sha256sum $@ | cut -c1-16)...)"
 
 run: $(ISO)
@@ -139,17 +174,26 @@ $(HOST_TEST): tests/host/test_lib.c kernel/src/lib/format.c kernel/src/lib/cmdli
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src $^ -o $@
 
-test-host: $(HOST_TEST)
+HOST_ELF_TEST := $(BUILD)/host/test_elf.exe
+$(HOST_ELF_TEST): tests/host/test_elf.c kernel/src/lib/elf.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src $^ -o $@
+
+test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(USER_ELFS)
 	$(HOST_TEST)
+	$(HOST_ELF_TEST) $(USER_ELFS)
+
+test-user: $(ISO)
+	tools/test-user.sh $(ISO)
 
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
-test-panic: $(KERNEL) $(LIMINE_STAMP)
-	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic
+test-panic: $(KERNEL) $(LIMINE_STAMP) $(USER_ELFS)
+	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(USER_ELFS)
 
-test: toolchain test-host test-static test-boot test-fb test-panic test-gdb \
-      test-negative test-repro
+test: toolchain test-host test-static test-boot test-fb test-panic test-user \
+      test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:
@@ -160,3 +204,4 @@ distclean:
 	rm -rf $(BUILD)
 
 -include $(KOBJS:.o=.d)
+-include $(wildcard $(UOBJ)/*/*.d)

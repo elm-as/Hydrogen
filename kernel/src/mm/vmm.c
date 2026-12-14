@@ -202,6 +202,16 @@ uint64_t vmm_alloc_kernel_stack(size_t pages)
     return bottom + pages * PAGE_SIZE;
 }
 
+void vmm_free_kernel_stack(uint64_t top, size_t pages)
+{
+    for (size_t i = 1; i <= pages; i++) {
+        uint64_t pa = vmm_unmap(kernel_pml4, top - i * PAGE_SIZE);
+        if (pa != 0) {
+            pmm_free(pa);
+        }
+    }
+}
+
 address_space_t vmm_create_user_space(void)
 {
     uint64_t pml4 = pmm_alloc();

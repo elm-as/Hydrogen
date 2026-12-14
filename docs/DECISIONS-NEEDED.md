@@ -7,9 +7,9 @@ These items are intentionally not silently fixed by the initial specification.
 3. **Toolchain:** proposed in ADR 0006 (Clang/LLD 22.1.8, GNU make 4.4.1, xorriso 1.5.6, QEMU 11.1.0, GDB 17.2). Awaiting approval.
 4. **Kernel virtual layout:** document canonical address ranges and direct-map policy.
 5. **Interrupt controller:** define the initial QEMU APIC configuration.
-6. **Scheduler:** define initial priority and time-slice policy.
-7. **Syscall ABI:** define register usage, numbering, error convention and versioning.
-8. **User ABI:** define ELF loading, stack layout, TLS policy and runtime requirements.
+6. **Scheduler:** resolved by ADR 0008 (round-robin, 10 ms slice, no priorities yet).
+7. **Syscall ABI:** resolved by ADR 0008.
+8. **User ABI:** resolved by ADR 0008 (static ELF64, W^X, no TLS yet).
 9. **Graphics API:** define pixel formats, surface ownership and event delivery.
 10. **Language design:** approve syntax, types, memory model, modules and error handling before stabilizing the compiler.
 11. **LLVM licensing/version:** record the chosen distribution and its implications.

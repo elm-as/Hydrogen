@@ -30,8 +30,6 @@ extern const uint64_t isr_stub_table[256];
 static struct idt_entry idt[256];
 static irq_handler_fn handlers[256];
 
-/* Optional hook so a fault in user mode kills the process instead of the
- * kernel (installed by H3). Returns the frame to resume. */
 struct interrupt_frame *(*user_fault_hook)(struct interrupt_frame *frame);
 
 static const char *const exception_names[32] = {
@@ -44,6 +42,11 @@ static const char *const exception_names[32] = {
     "reserved 24", "reserved 25", "reserved 26", "reserved 27",
     "#HV hypervisor injection", "#VC VMM communication", "#SX security", "reserved 31",
 };
+
+const char *exception_name(uint64_t vector)
+{
+    return vector < 32 ? exception_names[vector] : "not an exception";
+}
 
 static void set_gate(uint8_t vector, uint64_t handler, uint8_t ist)
 {

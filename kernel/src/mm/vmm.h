@@ -47,6 +47,10 @@ void *vmm_map_mmio(uint64_t phys, size_t size);
  * it. Returns the top of the stack (initial rsp), or 0. */
 uint64_t vmm_alloc_kernel_stack(size_t pages);
 
+/* Unmap and free a stack from vmm_alloc_kernel_stack. Its virtual range
+ * is not reused, so a stale pointer into it faults. */
+void vmm_free_kernel_stack(uint64_t top, size_t pages);
+
 /* New user address space sharing the kernel half (H3). */
 address_space_t vmm_create_user_space(void);
 /* Free a user address space: every user page, page table and the PML4. */

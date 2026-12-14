@@ -29,6 +29,13 @@ void idt_set_handler(uint8_t vector, irq_handler_fn handler);
 /* Called from isr.S. */
 struct interrupt_frame *interrupt_dispatch(struct interrupt_frame *frame);
 
+/* Name of CPU exception `vector` (0-31), e.g. "#PF page fault". */
+const char *exception_name(uint64_t vector);
+
+/* When set, CPU exceptions raised in ring 3 go here instead of panicking
+ * (the process is killed, ADR 0008). Returns the frame to resume. */
+extern struct interrupt_frame *(*user_fault_hook)(struct interrupt_frame *frame);
+
 /* Print a register dump (used by panics from exceptions). */
 void interrupt_frame_dump(const struct interrupt_frame *frame);
 

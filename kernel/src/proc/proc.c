@@ -1,0 +1,287 @@
+#include "proc/proc.h"
+
+#include "arch/x86_64/apic.h"
+#include "arch/x86_64/cpu.h"
+#include "arch/x86_64/gdt.h"
+#include "arch/x86_64/percpu.h"
+#include "console/console.h"
+#include "lib/elf.h"
+#include "lib/string.h"
+#include "mm/heap.h"
+#include "mm/pmm.h"
+#include "panic.h"
+
+#include <hydrogen/syscall.h>
+
+#define USER_STACK_TOP   0x00007ffffffff000ull
+#define USER_STACK_PAGES 16 /* 64 KiB, guard page below is left unmapped */
+#define THREAD_KSTACK_PAGES 4
+
+#define RFLAGS_IF 0x200u
+
+static struct thread boot_thread;
+static struct thread *current;
+static int next_pid = 1;
+static int next_tid = 1;
+static size_t live_processes;
+
+struct thread *sched_current(void)
+{
+    return current;
+}
+
+static void set_kernel_stack(uint64_t top)
+{
+    percpu0.kernel_rsp = top;
+    tss_set_kernel_stack(top);
+}
+
+static struct interrupt_frame *on_tick(struct interrupt_frame *frame)
+{
+    return sched_switch(frame);
+}
+
+static struct interrupt_frame *on_user_fault(struct interrupt_frame *frame)
+{
+    struct process *p = current->process;
+    kprintf("[proc] pid %d (%s) killed: exception %s at %p, address %p\n",
+            p->pid, p->name, exception_name(frame->vector), (void *)frame->rip,
+            (void *)read_cr2());
+    return process_exit_current(frame, 128 + (int)frame->vector);
+}
+
+void sched_init(uint64_t boot_stack_top)
+{
+    boot_thread = (struct thread){
+        .tid = 0,
+        .state = THREAD_RUNNING,
+        .kstack_top = boot_stack_top,
+        .process = NULL,
+        .next = &boot_thread,
+    };
+    current = &boot_thread;
+    set_kernel_stack(boot_stack_top);
+    user_fault_hook = on_user_fault;
+    timer_tick_hook = on_tick;
+    kprintf("[sched] round-robin scheduler on, %d ms slices\n", 1000 / TIMER_HZ);
+}
+
+struct interrupt_frame *sched_switch(struct interrupt_frame *frame)
+{
+    current->frame = frame;
+    if (current->state == THREAD_RUNNING) {
+        current->state = THREAD_READY;
+    }
+
+    uint64_t now = timer_ticks();
+    struct thread *next = NULL;
+    struct thread *t = current->next;
+    for (;;) {
+        if (t->state == THREAD_SLEEPING && now >= t->wake_tick) {
+            t->state = THREAD_READY;
+        }
+        if (t->state == THREAD_READY) {
+            next = t;
+            break;
+        }
+        if (t == current) {
+            break;
+        }
+        t = t->next;
+    }
+    if (next == NULL) {
+        /* The boot thread never sleeps or dies, so this is a kernel bug. */
+        panic("scheduler: no runnable thread");
+    }
+
+    next->state = THREAD_RUNNING;
+    current = next;
+    set_kernel_stack(next->kstack_top);
+    vmm_switch(next->process != NULL ? next->process->space : vmm_kernel_space());
+    return next->frame;
+}
+
+static void insert_thread(struct thread *t)
+{
+    uint64_t flags = cpu_save_flags_cli();
+    t->next = boot_thread.next;
+    boot_thread.next = t;
+    cpu_restore_flags(flags);
+}
+
+static bool map_user_page(address_space_t as, uint64_t va, uint32_t seg_flags, uint64_t *frame)
+{
+    *frame = pmm_alloc();
+    if (*frame == 0) {
+        return false;
+    }
+    uint64_t pte = PTE_USER;
+    if (seg_flags & ELF_SEG_W) {
+        pte |= PTE_WRITE;
+    }
+    if (!(seg_flags & ELF_SEG_X)) {
+        pte |= PTE_NX;
+    }
+    if (!vmm_map(as, va, *frame, pte)) {
+        pmm_free(*frame);
+        return false;
+    }
+    return true;
+}
+
+static bool load_segments(address_space_t as, const uint8_t *file, const struct elf_image *img)
+{
+    for (size_t i = 0; i < img->segment_count; i++) {
+        const struct elf_segment *s = &img->segments[i];
+        for (uint64_t va = s->vaddr; va < s->vaddr + s->memsz; va += PAGE_SIZE) {
+            uint64_t frame;
+            if (!map_user_page(as, va, s->flags, &frame)) {
+                return false;
+            }
+            /* Copy the part of [data_vaddr, data_vaddr + filesz) in this page;
+             * the frame is already zeroed for the rest. */
+            uint64_t from = s->data_vaddr > va ? s->data_vaddr : va;
+            uint64_t data_end = s->data_vaddr + s->filesz;
+            uint64_t to = data_end < va + PAGE_SIZE ? data_end : va + PAGE_SIZE;
+            if (from < to) {
+                memcpy((uint8_t *)phys_to_virt(frame) + (from - va),
+                       file + s->data_offset + (from - s->data_vaddr), to - from);
+            }
+        }
+    }
+    return true;
+}
+
+static bool setup_user_stack(address_space_t as, uint64_t *rsp)
+{
+    uint64_t top_frame = 0;
+    for (uint64_t i = 0; i < USER_STACK_PAGES; i++) {
+        uint64_t va = USER_STACK_TOP - (i + 1) * PAGE_SIZE;
+        uint64_t frame;
+        if (!map_user_page(as, va, ELF_SEG_R | ELF_SEG_W, &frame)) {
+            return false;
+        }
+        if (i == 0) {
+            top_frame = frame;
+        }
+    }
+    /* ADR 0008: rsp 16-byte aligned, pointing at argc = 0, then a NULL argv
+     * terminator and a NULL envp terminator (already zero). */
+    *rsp = USER_STACK_TOP - 32;
+    (void)top_frame;
+    return true;
+}
+
+int process_spawn(const char *name, const void *elf, size_t size, const char **why)
+{
+    struct elf_image img;
+    *why = elf_parse(elf, size, &img);
+    if (*why != NULL) {
+        return -HY_EINVAL;
+    }
+
+    struct process *p = kzalloc(sizeof *p);
+    struct thread *t = kzalloc(sizeof *t);
+    address_space_t as = vmm_create_user_space();
+    uint64_t kstack = vmm_alloc_kernel_stack(THREAD_KSTACK_PAGES);
+    uint64_t user_rsp = 0;
+
+    if (p == NULL || t == NULL || as == 0 || kstack == 0 ||
+        !load_segments(as, elf, &img) || !setup_user_stack(as, &user_rsp)) {
+        *why = "out of memory";
+        if (as != 0) {
+            vmm_destroy_user_space(as);
+        }
+        if (kstack != 0) {
+            vmm_free_kernel_stack(kstack, THREAD_KSTACK_PAGES);
+        }
+        kfree(p);
+        kfree(t);
+        return -HY_ENOMEM;
+    }
+
+    p->pid = next_pid++;
+    size_t n = strlen(name);
+    if (n >= PROC_NAME_MAX) {
+        n = PROC_NAME_MAX - 1;
+    }
+    memcpy(p->name, name, n);
+    p->space = as;
+
+    /* The first run of the thread "returns" from this frame into ring 3. */
+    struct interrupt_frame *f = (struct interrupt_frame *)(kstack - sizeof *f);
+    memset(f, 0, sizeof *f);
+    f->rip = img.entry;
+    f->cs = GDT_USER_CODE;
+    f->rflags = RFLAGS_IF;
+    f->rsp = user_rsp;
+    f->ss = GDT_USER_DATA;
+
+    t->tid = next_tid++;
+    t->state = THREAD_READY;
+    t->frame = f;
+    t->kstack_top = kstack;
+    t->kstack_pages = THREAD_KSTACK_PAGES;
+    t->process = p;
+
+    uint64_t flags = cpu_save_flags_cli();
+    live_processes++;
+    cpu_restore_flags(flags);
+    insert_thread(t);
+
+    kprintf("[proc] pid %d (%s) created, entry %p\n", p->pid, p->name, (void *)img.entry);
+    return p->pid;
+}
+
+struct interrupt_frame *process_exit_current(struct interrupt_frame *frame, int status)
+{
+    struct process *p = current->process;
+    ASSERT(p != NULL);
+    p->exit_status = status;
+    current->state = THREAD_DEAD;
+    kprintf("[proc] pid %d (%s) exited with status %d\n", p->pid, p->name, status);
+    return sched_switch(frame);
+}
+
+static void free_thread(struct thread *t)
+{
+    struct process *p = t->process;
+    vmm_free_kernel_stack(t->kstack_top, t->kstack_pages);
+    if (p != NULL) {
+        vmm_destroy_user_space(p->space);
+        kfree(p);
+    }
+    kfree(t);
+}
+
+size_t process_reap(void)
+{
+    ASSERT(current == &boot_thread);
+    size_t freed = 0;
+
+    for (;;) {
+        struct thread *victim = NULL;
+        uint64_t flags = cpu_save_flags_cli();
+        for (struct thread *prev = &boot_thread; prev->next != &boot_thread; prev = prev->next) {
+            if (prev->next->state == THREAD_DEAD) {
+                victim = prev->next;
+                prev->next = victim->next;
+                if (victim->process != NULL) {
+                    live_processes--;
+                }
+                break;
+            }
+        }
+        cpu_restore_flags(flags);
+        if (victim == NULL) {
+            return freed;
+        }
+        free_thread(victim);
+        freed++;
+    }
+}
+
+size_t process_count(void)
+{
+    return live_processes;
+}

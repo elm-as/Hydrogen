@@ -60,6 +60,7 @@ Never report a test as passed if it was not executed or if its result is ambiguo
 | `make test-host` | `tests/host/test_lib.c` | Host-compiled unit tests for `lib/format.c` (printf engine: widths, flags, INT64_MIN, truncation, invalid specifiers) and `lib/cmdline.c` (whole-word keys, values). |
 | `make test-fb` | `tools/test-fb.sh` | QEMU screendump after boot: the kernel's banner bar, console text and background colours are on screen. |
 | `make test-panic` | `tools/test-panic.sh` | Kernels booted with `hydrogen.test=<case>` print `HYDROGEN_PANIC`, the expected message, `file:line`, a backtrace, and never reach `HYDROGEN_BOOT_OK`. Cases: `panic`, `assert` (H1); `pagefault` (unmapped write), `divzero`, `ud`, `nx` (jump into `.bss`), `wp` (write to `.rodata`), `stackoverflow` (guard page hit, double fault handled on the IST stack), `doublefree` (heap) (H2). |
+| `make test-user` | `tools/test-user.sh` | H3: the boot runs ping, pong, spin, two isolate and badptr in ring 3. Checks interleaved output, preemption of a program that makes no system call, separate address spaces at the same virtual address, `EFAULT`/`EBADF`/`ENOSYS`, the kill of a process that reads kernel memory (status 142), exit statuses, and zero leaked frames or heap bytes once all programs are reaped. `make test-host` also runs `test_elf` (30 checks of the ELF validator, including 23 corrupted headers, plus the real user executables). |
 | boot self-tests | `kernel/src/ktest.c` | Run on every boot, so `test-boot` covers them: 512-frame allocation (alignment, zeroing, no frame handed out twice, counts restored), contiguous run; page map/translate/unmap, aliasing through the direct map, `.text` R+X / `.rodata` R+NX / `.data` RW+NX, page 0 unmapped; 200 heap blocks with overlap detection, interleaved frees, merge check, 256 KiB block, leak check; 200 ms timer sleep = 20 ticks at 100 Hz. Any failure panics. |
 | `make test-gdb` | `tools/test-gdb.sh` | QEMU starts paused (CPU on the reset vector, no kernel output), GDB attaches, a hardware breakpoint stops in `kmain` before the kernel prints its marker. |
 | `make test-negative` | `tools/test-negative.sh` | The harness can fail: wrong marker, ISO without kernel, ISO content check and ELF check on wrong inputs must all report FAIL. |
@@ -111,3 +112,8 @@ Earlier runs from Git Bash failed intermittently: one boot test saw no serial ou
 Known limitations:
 - Limine's serial output uses terminal cursor-positioning sequences, which make raw logs noisy.
 - Only QEMU has been tested. No physical hardware yet.
+
+### H3 (2026-12-14)
+
+`hmake.cmd test`: rc=0 in 379 s. Host tests 34/0 and ELF tests 30/0; check-kernel, check-iso (10 files), test-boot (~17 s), test-fb, test-panic 9/9, test-user 13/13, test-gdb, test-negative 4/4 and test-repro all PASS.
+The first test-user run failed: a kernel `kprintf` was preempted mid-line and pong's output landed inside it. `kputs`/`kprintf` now run with interrupts disabled.

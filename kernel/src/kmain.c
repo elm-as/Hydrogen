@@ -12,6 +12,7 @@
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/idt.h"
+#include "arch/x86_64/percpu.h"
 #include "arch/x86_64/serial.h"
 #include "boot/bootinfo.h"
 #include "console/console.h"
@@ -24,10 +25,12 @@
 #include "mm/pmm.h"
 #include "mm/vmm.h"
 #include "panic.h"
+#include "proc/proc.h"
 
 #define KERNEL_STACK_PAGES 16 /* 64 KiB */
 
 static struct boot_info boot;
+static uint64_t kernel_stack_top;
 
 void kmain(void);
 __attribute__((noreturn)) static void kmain_on_kernel_stack(void);
@@ -170,6 +173,7 @@ void kmain(void)
         panic("cannot allocate the kernel stack");
     }
     tss_set_kernel_stack(stack_top);
+    kernel_stack_top = stack_top;
     __asm__ volatile(
         "movq %0, %%rsp\n\t"
         "xorl %%ebp, %%ebp\n\t"
@@ -179,6 +183,56 @@ void kmain(void)
         : "r"(stack_top), "r"(kmain_on_kernel_stack)
         : "memory");
     __builtin_unreachable();
+}
+
+/* "/boot/modules/ping.elf" -> "ping" */
+static void program_name(const char *path, char *out, size_t size)
+{
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; p++) {
+        if (*p == '/') {
+            base = p + 1;
+        }
+    }
+    size_t n = 0;
+    while (base[n] != '\0' && base[n] != '.' && n + 1 < size) {
+        out[n] = base[n];
+        n++;
+    }
+    out[n] = '\0';
+}
+
+/* Start every boot module as a user process, then wait for all of them,
+ * free what they used and check that nothing leaked. */
+static void run_user_programs(void)
+{
+    size_t frames_before = pmm_free_frames();
+    size_t heap_before = heap_used_bytes();
+    size_t started = 0;
+
+    for (size_t i = 0; i < boot.module_count; i++) {
+        char name[PROC_NAME_MAX];
+        const char *why = NULL;
+        program_name(boot.modules[i].path, name, sizeof name);
+        int pid = process_spawn(name, boot.modules[i].data, boot.modules[i].size, &why);
+        if (pid < 0) {
+            kprintf("[proc] cannot start %s: %s\n", boot.modules[i].path, why);
+            continue;
+        }
+        started++;
+    }
+
+    while (process_count() > 0) {
+        process_reap();
+        cpu_wait_for_interrupt();
+    }
+    process_reap();
+
+    size_t frames_lost = frames_before - pmm_free_frames();
+    size_t heap_lost = heap_used_bytes() - heap_before;
+    kprintf("[proc] %zu programs finished; leaked %zu frames, %zu heap bytes\n", started,
+            frames_lost, heap_lost);
+    ASSERT(frames_lost == 0 && heap_lost == 0);
 }
 
 static void kmain_on_kernel_stack(void)
@@ -192,6 +246,11 @@ static void kmain_on_kernel_stack(void)
     ktest_timer();
 
     run_fault_test_hooks();
+
+    percpu_init();
+    syscall_init();
+    sched_init(kernel_stack_top);
+    run_user_programs();
 
     kputs("[boot] HYDROGEN_BOOT_OK\n");
     for (;;) {
