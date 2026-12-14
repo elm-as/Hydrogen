@@ -27,7 +27,9 @@
 #include "mm/vmm.h"
 #include "panic.h"
 #include "proc/proc.h"
+#include "arch/x86_64/ioapic.h"
 #include "drivers/pci.h"
+#include "drivers/ps2kbd.h"
 #include "drivers/virtio_blk.h"
 #include "fs/fat32.h"
 #include "fs/tar.h"
@@ -311,55 +313,67 @@ static char *load_file(const char *path, size_t *size)
     return buf;
 }
 
-/* Start the programs listed in /etc/boot.list, one absolute path per line,
- * then wait for all of them, free what they used and check for leaks. */
-static void run_user_programs(void)
+/* Start /bin/init (or hydrogen.init=<path>) as pid 1 (ADR 0010). */
+static void start_init(void)
 {
-    size_t frames_before = pmm_free_frames();
-    size_t heap_before = heap_used_bytes();
-    size_t started = 0;
-
-    size_t list_size;
-    char *list = load_file("/etc/boot.list", &list_size);
-    if (list == NULL) {
-        kprintf("[proc] no /etc/boot.list, nothing to start\n");
+    char path[HY_PATH_MAX + 1] = "/bin/init";
+    const char *v;
+    size_t n;
+    if (cmdline_get(boot.cmdline, "hydrogen.init", &v, &n) && n > 0 && n < sizeof path) {
+        memcpy(path, v, n);
+        path[n] = '\0';
     }
-    for (char *line = list; line != NULL && *line != '\0';) {
-        char *end = line;
-        while (*end != '\0' && *end != '\n') {
-            end++;
-        }
-        bool last = *end == '\0';
-        *end = '\0';
-        if (line[0] == '/') {
-            size_t size;
-            char *image = load_file(line, &size);
-            char name[PROC_NAME_MAX];
-            const char *why = "file not found";
-            program_name(line, name, sizeof name);
-            int pid = image != NULL ? process_spawn(name, image, size, &why) : -1;
-            kfree(image);
-            if (pid < 0) {
-                kprintf("[proc] cannot start %s: %s\n", line, why);
+    size_t size;
+    char *image = load_file(path, &size);
+    if (image == NULL) {
+        panic("cannot load init program %s", path);
+    }
+    char name[PROC_NAME_MAX];
+    program_name(path, name, sizeof name);
+    const char *argv[1] = { path };
+    const char *why = NULL;
+    int pid = process_spawn(name, image, size, argv, 1, 0, &why);
+    kfree(image);
+    if (pid != 1) {
+        panic("cannot start init %s: %s", path, why);
+    }
+}
+
+/* The boot thread frees exited processes. Each time only init is left, it
+ * compares memory use with the first such moment (before init started
+ * anything): any difference is a leak. The first comparison marks the end
+ * of the boot programs and prints HYDROGEN_BOOT_OK. */
+static void __attribute__((noreturn)) reaper_loop(void)
+{
+    bool was_idle = false, have_baseline = false, boot_ok = false;
+    size_t base_frames = 0, base_heap = 0;
+    for (;;) {
+        process_reap();
+        uint64_t flags = cpu_save_flags_cli();
+        bool idle = process_count() == 1;
+        cpu_restore_flags(flags);
+        if (idle && !was_idle) {
+            size_t frames = pmm_free_frames();
+            size_t heap = heap_used_bytes();
+            if (!have_baseline) {
+                base_frames = frames;
+                base_heap = heap;
+                have_baseline = true;
             } else {
-                started++;
+                size_t lost_frames = base_frames > frames ? base_frames - frames : 0;
+                size_t lost_heap = heap > base_heap ? heap - base_heap : 0;
+                klog("[proc] only init left; leaked %zu frames, %zu heap bytes\n", lost_frames,
+                        lost_heap);
+                if (!boot_ok) {
+                    ASSERT(lost_frames == 0 && lost_heap == 0);
+                    kputs("[boot] HYDROGEN_BOOT_OK\n");
+                    boot_ok = true;
+                }
             }
         }
-        line = last ? end : end + 1;
-    }
-    kfree(list);
-
-    while (process_count() > 0) {
-        process_reap();
+        was_idle = idle;
         cpu_wait_for_interrupt();
     }
-    process_reap();
-
-    size_t frames_lost = frames_before - pmm_free_frames();
-    size_t heap_lost = heap_used_bytes() - heap_before;
-    kprintf("[proc] %zu programs finished; leaked %zu frames, %zu heap bytes\n", started,
-            frames_lost, heap_lost);
-    ASSERT(frames_lost == 0 && heap_lost == 0);
 }
 
 static void kmain_on_kernel_stack(void)
@@ -378,10 +392,13 @@ static void kmain_on_kernel_stack(void)
     syscall_init();
     sched_init(kernel_stack_top);
     mount_filesystems();
-    run_user_programs();
 
-    kputs("[boot] HYDROGEN_BOOT_OK\n");
-    for (;;) {
-        cpu_wait_for_interrupt();
+    const char *v;
+    size_t n;
+    bool us = cmdline_get(boot.cmdline, "hydrogen.kbd", &v, &n) && str_eq_n(v, n, "us");
+    if (ioapic_init(boot.rsdp)) {
+        ps2kbd_init(us);
     }
+    start_init();
+    reaper_loop();
 }

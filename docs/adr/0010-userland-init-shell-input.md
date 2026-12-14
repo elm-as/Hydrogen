@@ -1,6 +1,6 @@
 # ADR 0010: Userland: init, Program Launch, Console Input and Shell
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-14, with AZERTY as the default layout)
 - **Date:** 2026-12-14
 
 ## Context
@@ -10,7 +10,8 @@ H5 asks that Hydrogen boot into its own user space and launch independent progra
 
 ### init
 - The kernel starts exactly one program, `/bin/init` (pid 1). The kernel panics if init cannot start, and also if init exits.
-- init reads `/etc/boot.list`, starts each program in it, waits for all of them and logs their exit statuses. The H3 and H4 tests keep working unchanged. Then init starts `/bin/sh` on the console and restarts it if it exits.
+- init waits 50 ms, then reads `/etc/boot.list`, starts each program in it, waits for all of them and logs their exit statuses. The H3 and H4 tests keep working unchanged. Then init starts `/bin/sh` on the console and restarts it, 100 ms after it exits. While only init exists, the kernel compares memory use with the first such moment and logs any leak; the first comparison prints `HYDROGEN_BOOT_OK`.
+- Process creation and exit messages go to the serial log only, so the screen shows the shell session.
 - The kernel command-line option `hydrogen.init=<path>` overrides `/bin/init` for tests.
 
 ### New system calls (ABI version stays 1, numbers are appended)
@@ -25,9 +26,9 @@ H5 asks that Hydrogen boot into its own user space and launch independent progra
 - `exit` now wakes a parent blocked in `wait`.
 
 ### Console input
-- PS/2 keyboard on IRQ 1, routed through the I/O APIC (found through the ACPI MADT; the MADT parser lives in the kernel). Scan code set 1, US layout first. A French AZERTY layout comes later behind a kernel option.
+- PS/2 keyboard on IRQ 1, routed through the I/O APIC (found through the ACPI MADT; the MADT parser lives in the kernel). Scan code set 1. French AZERTY is the default layout (with AltGr for `~ # { [ | ` \ ^ @ ] }`); `hydrogen.kbd=us` selects US QWERTY. The console font is ASCII only, so é, è, ç, à and ù type their base letter for now.
 - A kernel line discipline turns keys into bytes: echo, backspace and Enter. `read(0, ...)` blocks until a full line is available and returns it with its `\n`. Ctrl+C and raw mode are left for later.
-- QEMU tests send keys through the QEMU monitor (`sendkey`) and check the echoed output on serial. Serial input (COM1) is also accepted as a console input source, so tests can type over the serial port.
+- QEMU tests type through the QEMU monitor (`sendkey`), translated for AZERTY, and check the output on serial. Serial input is not implemented in H5.
 
 ### Shell (`/bin/sh`, project-owned)
 - Builtins: `help`, `exit`, `echo`. No `cd`: there is no working directory yet, so paths are absolute.
@@ -36,7 +37,7 @@ H5 asks that Hydrogen boot into its own user space and launch independent progra
 
 ## Acceptance (H5)
 - The kernel starts only `/bin/init`. init runs the `/etc/boot.list` programs (H3 and H4 tests still pass), then the boot reaches the `hydrogen$` prompt.
-- Typed over the serial port, `ls /bin`, `cat /etc/motd`, `mkdir /data/x`, `write /data/x/f hello`, `cat /data/x/f`, `rm /data/x/f` and `rm /data/x` all produce the expected output.
+- Typed on the PS/2 keyboard, `ls /bin`, `cat /etc/motd`, `mkdir /data/x`, `write /data/x/f hello`, `cat /data/x/f`, `rm /data/x/f` and `rm /data/x` all produce the expected output.
 - An unknown command prints `sh: not found`, and a program that faults is reported by the shell while the shell keeps running.
 - `wait` returns the right status. ECHILD is tested. Zombies and orphans are reaped, and there is no frame or heap leak after 50 spawn/exit cycles.
 - A PS/2 keypress injected through the QEMU monitor reaches the shell.

@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.4.0-h4
+HYDROGEN_VERSION := 0.5.0-h5
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -102,7 +102,7 @@ $(LIMINE_STAMP):
 # ---- User programs (ADR 0008): static ELF64, project-owned runtime -------
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
-USER_APPS := ping pong spin isolate badptr fstest
+USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -112,7 +112,8 @@ UCFLAGS := \
     -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -O2 -g -ffile-prefix-map=$(CURDIR)=. \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
-    -I user/include -I user/lib -I kernel/src -MMD -MP
+    -I user/include -I user/lib -I kernel/src -MMD -MP \
+    -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"'
 ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o
 
 $(UOBJ)/lib/%.S.o: user/lib/%.S
@@ -162,8 +163,8 @@ $(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh $(INITRAMFS
 	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@ $(INITRAMFS)
 	@echo "iso: $@ ($$(sha256sum $@ | cut -c1-16)...)"
 
-run: $(ISO)
-	tools/qemu.sh $(ISO) run
+run: $(ISO) $(DISK)
+	HYDROGEN_DISK=$(DISK) tools/qemu.sh $(ISO) run
 
 run-headless: $(ISO)
 	tools/qemu.sh $(ISO) headless
@@ -228,6 +229,9 @@ test-user: $(ISO)
 test-fs: $(ISO) $(MKFAT32)
 	tools/test-fs.sh $(ISO) $(MKFAT32) $(BUILD)/fs
 
+test-shell: $(ISO) $(MKFAT32)
+	tools/test-shell.sh $(ISO) $(MKFAT32) $(BUILD)/shell
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -235,7 +239,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-gdb test-negative test-repro
+      test-fs test-shell test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:

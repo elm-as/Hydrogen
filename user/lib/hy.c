@@ -37,6 +37,24 @@ long hy_seek(int fd, int64_t offset, int whence) { return hy_syscall3(HY_SYS_SEE
 long hy_mkdir(const char *path) { return hy_syscall1(HY_SYS_MKDIR, (long)path); }
 long hy_unlink(const char *path) { return hy_syscall1(HY_SYS_UNLINK, (long)path); }
 
+long hy_spawn(const char *path, const char *const *argv)
+{
+    return hy_syscall3(HY_SYS_SPAWN, (long)path, (long)argv, 0);
+}
+long hy_wait(long pid, int *status) { return hy_syscall3(HY_SYS_WAIT, pid, (long)status, 0); }
+long hy_getppid(void) { return hy_syscall0(HY_SYS_GETPPID); }
+
+int hy_streq(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+void hy_puts(const char *s) { hy_write(1, s, hy_strlen(s)); }
+
 size_t hy_strlen(const char *s)
 {
     size_t n = 0;

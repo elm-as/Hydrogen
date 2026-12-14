@@ -6,4 +6,7 @@
 void kputs(const char *s);
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+/* Like kprintf, but to the serial log only (not the screen). */
+void klog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
 #endif

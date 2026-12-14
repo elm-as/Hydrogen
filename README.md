@@ -5,14 +5,18 @@
 Hydrogen is an independent x86-64 operating system targeting UEFI systems. It boots directly on virtual or physical hardware and is not based on the Linux or BSD kernel.
 
 ## Current status
-Milestones **H0 (foundation)**, **H1 (first boot)**, **H2 (kernel core)**, **H3 (user space)** and **H4 (storage)** are done: a pinned toolchain builds a reproducible UEFI ISO; QEMU boots it through Limine; the kernel validates the boot information, logs to serial and to a framebuffer console, reports failures with `panic`/`ASSERT`, a source location and a backtrace; it runs on its own GDT/TSS/IDT, page tables (NX, write-protect, guard pages), physical frame allocator and heap, and takes 100 Hz local APIC timer interrupts. Static ELF64 programs from `user/` run in ring 3, each in its own address space, preempted by a round-robin scheduler, and talk to the kernel through the `syscall` ABI of ADR 0008; a program that faults is killed and the system keeps running. Programs are loaded from an initramfs mounted at `/`; a FAT32 volume on a VirtIO disk is mounted at `/data`, and programs list, read and write files there through the file system calls of ADR 0009. CPU exceptions are diagnosed by name, faulting address and cause. No other kernel functionality should be assumed to exist until it is implemented and tested.
+Milestones **H0 (foundation)**, **H1 (first boot)**, **H2 (kernel core)**, **H3 (user space)**, **H4 (storage)** and **H5 (userland)** are done: a pinned toolchain builds a reproducible UEFI ISO; QEMU boots it through Limine; the kernel validates the boot information, logs to serial and to a framebuffer console, reports failures with `panic`/`ASSERT`, a source location and a backtrace; it runs on its own GDT/TSS/IDT, page tables (NX, write-protect, guard pages), physical frame allocator and heap, and takes 100 Hz local APIC timer interrupts. Static ELF64 programs from `user/` run in ring 3, each in its own address space, preempted by a round-robin scheduler, and talk to the kernel through the `syscall` ABI of ADR 0008; a program that faults is killed and the system keeps running. Programs are loaded from an initramfs mounted at `/`; a FAT32 volume on a VirtIO disk is mounted at `/data`, and programs list, read and write files there through the file system calls of ADR 0009. The kernel starts `/bin/init`, which runs the boot programs and then a shell driven by the PS/2 keyboard (French AZERTY by default, ADR 0010) with `ls`, `cat`, `mkdir`, `rm`, `write`, `echo` and `uname`. CPU exceptions are diagnosed by name, faulting address and cause. No other kernel functionality should be assumed to exist until it is implemented and tested.
 
 ## Quick start
 ```sh
 make            # build/hydrogen.iso   (Windows: hmake from cmd/PowerShell)
-make run        # boot it in QEMU
-make test       # all H0 checks
+make run        # boot it in QEMU with a persistent /data disk (build/disk.img)
+make test       # every check, H0 to H5
 ```
+On Windows: `hmake run` from PowerShell opens the QEMU window. Wait for the
+`hydrogen$` prompt, click in the window and type `help`. Files written
+under `/data` stay in `build/disk.img` between runs; `hmake disk` makes a
+fresh one.
 Host setup: `docs/BUILDING.md`.
 
 ## Repository layout
