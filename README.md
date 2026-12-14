@@ -158,6 +158,12 @@ assets/    images d'origine (licences dans docs/THIRD_PARTY.md)
 docs/      architecture, décisions (ADR), tests, feuille de route
 ```
 
+## Licence
+
+Hydrogen est un logiciel libre sous **GPL-3.0-or-later** (voir [`LICENSE`](LICENSE)) : vous pouvez l'utiliser, l'étudier, le modifier et le redistribuer, à condition de publier vos modifications sous la même licence.
+
+Les composants externes gardent leur propre licence (Limine en BSD, la police 8x8 et la photo d'Apollo 17 dans le domaine public, stb_image en domaine public ou MIT), listées dans [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
+
 ---
 
 <div align="center">

@@ -1,6 +1,6 @@
 # Third-Party Components
 
-Every external component, its version, license and role. Nothing listed here is linked into the Hydrogen kernel unless the "Role" column says so.
+Hydrogen itself is under GPL-3.0-or-later (see `LICENSE`). Every external component, its version, license and role. Nothing listed here is linked into the Hydrogen kernel unless the "Role" column says so.
 
 | Component | Version | License | Where | Role |
 |---|---|---|---|---|

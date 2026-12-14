@@ -1,6 +1,6 @@
 # ADR 0013: FPU state, a small C library, and DOOM
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-14)
 - **Date:** 2026-12-14
 - **Refines:** ADR 0005 (DOOM as an integration test)
 
@@ -40,4 +40,4 @@ H8 asks that a user launch DOOM, go through the menus, play a level and exit cle
 ## Consequences
 - Floating point becomes available to all user programs (and later to `reel` in the Hydrogen language).
 - The ISO grows by about 30 MiB because of the WAD.
-- The repository gets its first GPL component. **Open question for the owner:** the repository has no license file yet. A GPL-2.0 program can sit next to code under any license, but choosing Hydrogen's own license (MIT, BSD-2, GPL...) should come first, so the repository states clearly what applies where.
+- License: the owner chose the GPL for Hydrogen. The repository is under GPL-3.0-or-later (`LICENSE`). DoomGeneric is "GPL version 2 or any later version", so `/bin/doom` is distributed under GPL-3.0-or-later as a whole.
