@@ -5,7 +5,7 @@
 Hydrogen is an independent x86-64 operating system targeting UEFI systems. It boots directly on virtual or physical hardware and is not based on the Linux or BSD kernel.
 
 ## Current status
-Milestones **H0 (foundation)** and **H1 (first boot)** are done: a pinned toolchain builds a reproducible UEFI ISO; QEMU boots it through Limine; the kernel validates the boot information, logs to serial and to a framebuffer text console, and reports failures with `panic`/`ASSERT`, a source location and a backtrace. No other kernel functionality should be assumed to exist until it is implemented and tested.
+Milestones **H0 (foundation)**, **H1 (first boot)** and **H2 (kernel core)** are done: a pinned toolchain builds a reproducible UEFI ISO; QEMU boots it through Limine; the kernel validates the boot information, logs to serial and to a framebuffer console, reports failures with `panic`/`ASSERT`, a source location and a backtrace; it runs on its own GDT/TSS/IDT, page tables (NX, write-protect, guard pages), physical frame allocator and heap, and takes 100 Hz local APIC timer interrupts. CPU exceptions are diagnosed by name, faulting address and cause. No other kernel functionality should be assumed to exist until it is implemented and tested.
 
 ## Quick start
 ```sh

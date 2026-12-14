@@ -4,6 +4,10 @@
 # the HYDROGEN_PANIC marker, the message, the source location and a
 # backtrace, and no HYDROGEN_BOOT_OK afterwards.
 #
+# Cases: panic and ASSERT (H1); page fault, divide error, invalid opcode,
+# no-execute, write-protect, kernel stack overflow into the guard page
+# (double fault on the IST stack) and heap double free (H2).
+#
 # Usage: tools/test-panic.sh <kernel-elf> <limine-dir> <work-dir>
 set -euo pipefail
 
@@ -48,6 +52,14 @@ run_case() {
 echo "test-panic:"
 run_case panic "test panic requested on the command line" "kmain.c"
 run_case assert "assertion failed: one == 2" "kmain.c"
+# CPU exceptions (H2): reported from the IDT dispatcher.
+run_case pagefault "exception #PF page fault at .*address 0x0000000000001000, not-present write kernel" "arch/x86_64/idt.c"
+run_case divzero "exception #DE divide error" "arch/x86_64/idt.c"
+run_case ud "exception #UD invalid opcode" "arch/x86_64/idt.c"
+run_case nx "exception #PF page fault at .*protection-violation read kernel instruction-fetch" "arch/x86_64/idt.c"
+run_case wp "exception #PF page fault at .*protection-violation write kernel" "arch/x86_64/idt.c"
+run_case stackoverflow "exception #DF double fault" "arch/x86_64/idt.c"
+run_case doublefree "kfree: double free of" "mm/heap.c"
 
 if [ "$failures" -ne 0 ]; then
     echo "test-panic: FAIL ($failures case(s))" >&2

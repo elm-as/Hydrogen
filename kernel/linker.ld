@@ -31,18 +31,23 @@ SECTIONS
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
+    /* Section boundaries are page aligned: the kernel maps each range with
+     * its own permissions (see mm/vmm.c). */
+    __text_start = .;
     .text : {
         *(.text .text.*)
     } :text
-
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __text_end = .;
 
+    __rodata_start = .;
     .rodata : {
         *(.rodata .rodata.*)
     } :rodata
-
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __rodata_end = .;
 
+    __data_start = .;
     .data : {
         *(.data .data.*)
     } :data
@@ -51,6 +56,8 @@ SECTIONS
         *(.bss .bss.*)
         *(COMMON)
     } :data
+    . = ALIGN(CONSTANT(MAXPAGESIZE));
+    __data_end = .;
 
     __kernel_end = .;
 

@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.1.0-h1
+HYDROGEN_VERSION := 0.2.0-h2
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -69,7 +69,9 @@ KLDFLAGS := -m elf_x86_64 -nostdlib -static --no-dynamic-linker \
     -T kernel/linker.ld
 
 KSRC := $(sort $(shell find kernel/src -name '*.c'))
-KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC))
+KASM := $(sort $(shell find kernel/src -name '*.S'))
+KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
+         $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel iso run run-headless debug limine toolchain \
         test test-host test-static test-boot test-fb test-panic test-gdb \
@@ -84,6 +86,11 @@ limine: $(LIMINE_STAMP)
 $(KOBJ)/%.o: kernel/src/%.c
 	@mkdir -p $(@D)
 	$(CC) $(KCFLAGS) -c $< -o $@
+
+$(KOBJ)/%.S.o: kernel/src/%.S
+	@mkdir -p $(@D)
+	$(CC) --target=x86_64-unknown-none-elf -g -ffile-prefix-map=$(CURDIR)=. \
+	    -I kernel/src -MMD -MP -c $< -o $@
 
 $(KERNEL): $(KOBJS) kernel/linker.ld
 	@mkdir -p $(@D)

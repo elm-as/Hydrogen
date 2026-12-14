@@ -1,23 +1,36 @@
 /* Hydrogen kernel entry point.
  *
- * Boot order: serial first (so every later failure can be reported), then
- * the boot information is validated, then the framebuffer console starts. */
+ * Boot order: serial (so every later failure can be reported), boot
+ * information, framebuffer console, CPU tables, memory management, then the
+ * interrupt controller and timer. Each stage is self-tested before the next
+ * relies on it. */
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "arch/x86_64/apic.h"
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/gdt.h"
+#include "arch/x86_64/idt.h"
 #include "arch/x86_64/serial.h"
 #include "boot/bootinfo.h"
 #include "console/console.h"
 #include "console/fb.h"
+#include "kmain.h"
+#include "ktest.h"
 #include "lib/cmdline.h"
 #include "lib/string.h"
+#include "mm/heap.h"
+#include "mm/pmm.h"
+#include "mm/vmm.h"
 #include "panic.h"
+
+#define KERNEL_STACK_PAGES 16 /* 64 KiB */
 
 static struct boot_info boot;
 
 void kmain(void);
+__attribute__((noreturn)) static void kmain_on_kernel_stack(void);
 
 static void banner(void)
 {
@@ -47,23 +60,71 @@ static void print_memory_map(void)
     }
 }
 
-/* Failure-path hooks, selected with hydrogen.test=<name> on the kernel
- * command line (see tools/test-h1.sh). They prove that failures are
- * reported, not just that the happy path works. */
-static void run_boot_test_hook(void)
+bool kernel_test_requested(const char *name)
 {
     const char *v;
     size_t n;
 
-    if (!cmdline_get(boot.cmdline, "hydrogen.test", &v, &n)) {
-        return;
+    return cmdline_get(boot.cmdline, "hydrogen.test", &v, &n) && str_eq_n(v, n, name);
+}
+
+static volatile bool keep_recursing = true;
+
+/* Eats 512+ bytes of stack per call until the guard page is hit. */
+__attribute__((noinline)) static int recurse_forever(volatile int depth)
+{
+    volatile char pad[512];
+    pad[0] = (char)depth;
+    if (!keep_recursing) {
+        return pad[0];
     }
-    if (str_eq_n(v, n, "panic")) {
+    return recurse_forever(depth + 1) + pad[0];
+}
+
+/* Failure-path hooks, selected with hydrogen.test=<name> on the kernel
+ * command line (see tools/test-panic.sh). Each must end in a panic that
+ * names the fault; continuing past one means a protection did not work. */
+static void run_fault_test_hooks(void)
+{
+    if (kernel_test_requested("panic")) {
         panic("test panic requested on the command line");
     }
-    if (str_eq_n(v, n, "assert")) {
+    if (kernel_test_requested("assert")) {
         volatile int one = 1;
         ASSERT(one == 2);
+    }
+    if (kernel_test_requested("pagefault")) {
+        *(volatile uint64_t *)(uintptr_t)0x1000 = 1; /* page never mapped */
+    }
+    if (kernel_test_requested("divzero")) {
+        volatile int zero = 0;
+        volatile int r = 10 / zero;
+        (void)r;
+    }
+    if (kernel_test_requested("ud")) {
+        __asm__ volatile("ud2");
+    }
+    if (kernel_test_requested("nx")) {
+        /* Write a "ret" into writable data at run time, then jump to it:
+         * the classic code-injection pattern NX must stop. (A constant
+         * array would be moved to .rodata and test the wrong section.) */
+        static uint8_t code[16];
+        extern char __data_start[], __data_end[];
+        ASSERT((char *)code >= __data_start && (char *)code < __data_end);
+        ((volatile uint8_t *)code)[0] = 0xC3;
+        ((void (*)(void))(uintptr_t)code)();
+    }
+    if (kernel_test_requested("wp")) {
+        static const uint32_t read_only = 0x12345678;
+        *(volatile uint32_t *)(uintptr_t)&read_only = 0; /* .rodata */
+    }
+    if (kernel_test_requested("stackoverflow")) {
+        recurse_forever(0);
+    }
+    if (kernel_test_requested("doublefree")) {
+        void *p = kmalloc(32);
+        kfree(p);
+        kfree(p);
     }
 }
 
@@ -96,8 +157,44 @@ void kmain(void)
     kprintf("[acpi] RSDP at %p\n", boot.rsdp);
     print_memory_map();
 
-    run_boot_test_hook();
+    gdt_init();
+    idt_init();
+    kprintf("[cpu] GDT, TSS and IDT loaded\n");
+
+    pmm_init(&boot);
+    vmm_init(&boot);
+
+    /* Leave the bootloader's stack for one we own, with a guard page. */
+    uint64_t stack_top = vmm_alloc_kernel_stack(KERNEL_STACK_PAGES);
+    if (stack_top == 0) {
+        panic("cannot allocate the kernel stack");
+    }
+    tss_set_kernel_stack(stack_top);
+    __asm__ volatile(
+        "movq %0, %%rsp\n\t"
+        "xorl %%ebp, %%ebp\n\t"
+        "call *%1\n\t"
+        "ud2"
+        :
+        : "r"(stack_top), "r"(kmain_on_kernel_stack)
+        : "memory");
+    __builtin_unreachable();
+}
+
+static void kmain_on_kernel_stack(void)
+{
+    kprintf("[vmm] running on the kernel stack\n");
+    heap_init();
+    ktest_memory();
+
+    apic_init();
+    cpu_enable_interrupts();
+    ktest_timer();
+
+    run_fault_test_hooks();
 
     kputs("[boot] HYDROGEN_BOOT_OK\n");
-    cpu_halt_forever();
+    for (;;) {
+        cpu_wait_for_interrupt();
+    }
 }
