@@ -3,7 +3,8 @@
 #
 # Usage: tools/test-boot.sh <iso> [expected-marker]
 #   Passes (exit 0) when the expected marker shows up on the serial port.
-#   Fails (exit 1) when the kernel prints HYDROGEN_BOOT_FAILED, when QEMU exits
+#   Fails (exit 1) when the kernel prints HYDROGEN_BOOT_FAILED or
+#   HYDROGEN_PANIC (override with HYDROGEN_FAIL_MARKERS, an ERE), when QEMU exits
 #   on its own, or when nothing matches before the timeout.
 #
 # Environment: HYDROGEN_BOOT_TIMEOUT (seconds, default 120; the bundled edk2 alone needs 15-25 s to print anything).
@@ -15,7 +16,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 iso="${1:?usage: test-boot.sh <iso> [expected-marker]}"
 expect="${2:-HYDROGEN_BOOT_OK}"
-fail_marker="HYDROGEN_BOOT_FAILED"
+fail_marker="${HYDROGEN_FAIL_MARKERS:-HYDROGEN_BOOT_FAILED|HYDROGEN_PANIC}"
 timeout="${HYDROGEN_BOOT_TIMEOUT:-120}"
 log="${iso%.iso}-serial.log"
 pidfile="${iso%.iso}-qemu.pid"
@@ -45,8 +46,8 @@ while [ $((SECONDS - start)) -lt "$timeout" ]; do
         result=pass
         break
     fi
-    if grep -q "$fail_marker" "$log"; then
-        result="fail: kernel reported $fail_marker"
+    if grep -qE "$fail_marker" "$log"; then
+        result="fail: kernel reported $(grep -aoE "$fail_marker" "$log" | head -n 1)"
         break
     fi
     if ! kill -0 "$qemu_pid" 2>/dev/null; then

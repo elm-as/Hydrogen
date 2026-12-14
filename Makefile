@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.0.0-h0
+HYDROGEN_VERSION := 0.1.0-h1
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -29,7 +29,7 @@ BUILD    ?= build
 DEPS     ?= build/deps
 KOBJ     := $(BUILD)/kernel
 KERNEL   := $(BUILD)/hydrogen.elf
-ISO_ROOT := $(BUILD)/iso_root
+ISO_ROOT := $(BUILD)/hydrogen.root
 ISO      := $(BUILD)/hydrogen.iso
 
 LIMINE_VERSION := $(shell . tools/versions.sh && printf '%s' "$$HYDROGEN_LIMINE_VERSION")
@@ -60,7 +60,7 @@ KCFLAGS := \
     -O2 -g -ffile-prefix-map=$(CURDIR)=. \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
     -Wvla -Wpointer-arith -Wcast-qual -Wundef \
-    -I kernel/src -I third_party/limine-protocol \
+    -I kernel/src -I third_party/limine-protocol -I third_party/font8x8 \
     -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"' \
     -MMD -MP
 
@@ -72,7 +72,8 @@ KSRC := $(sort $(shell find kernel/src -name '*.c'))
 KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC))
 
 .PHONY: all kernel iso run run-headless debug limine toolchain \
-        test test-static test-boot test-gdb test-negative test-repro \
+        test test-host test-static test-boot test-fb test-panic test-gdb \
+        test-negative test-repro \
         clean distclean
 
 all: iso
@@ -91,20 +92,8 @@ $(KERNEL): $(KOBJS) kernel/linker.ld
 $(LIMINE_STAMP):
 	tools/fetch-limine.sh $(LIMINE_DIR)
 
-$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP)
-	rm -rf $(ISO_ROOT)
-	mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
-	cp $(KERNEL) $(ISO_ROOT)/boot/hydrogen.elf
-	cp boot/limine.conf $(ISO_ROOT)/boot/limine/limine.conf
-	cp $(LIMINE_DIR)/limine-uefi-cd.bin $(LIMINE_DIR)/LICENSE $(ISO_ROOT)/boot/limine/
-	cp $(LIMINE_DIR)/BOOTX64.EFI $(ISO_ROOT)/EFI/BOOT/BOOTX64.EFI
-	@# xorriso uses SOURCE_DATE_EPOCH for volume dates only; pin file dates too.
-	find $(ISO_ROOT) -exec touch -h -d @$(SOURCE_DATE_EPOCH) {} +
-	xorriso -as mkisofs -R -r -J -V HYDROGEN \
-	    --efi-boot boot/limine/limine-uefi-cd.bin \
-	    -efi-boot-part --efi-boot-image --protective-msdos-label \
-	    $(ISO_ROOT) -o $@ 2>$(BUILD)/xorriso.log \
-	    || { cat $(BUILD)/xorriso.log >&2; exit 1; }
+$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh
+	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@
 	@echo "iso: $@ ($$(sha256sum $@ | cut -c1-16)...)"
 
 run: $(ISO)
@@ -136,12 +125,29 @@ test-negative: $(ISO)
 test-repro:
 	tools/test-repro.sh
 
-test: toolchain test-static test-boot test-gdb test-negative test-repro
-	@echo "test: all H0 checks passed"
+# Host unit tests: kernel library code compiled for the build machine.
+HOST_CC   := clang
+HOST_TEST := $(BUILD)/host/test_lib.exe
+$(HOST_TEST): tests/host/test_lib.c kernel/src/lib/format.c kernel/src/lib/cmdline.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src $^ -o $@
+
+test-host: $(HOST_TEST)
+	$(HOST_TEST)
+
+test-fb: $(ISO)
+	tools/test-fb.sh $(ISO)
+
+test-panic: $(KERNEL) $(LIMINE_STAMP)
+	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic
+
+test: toolchain test-host test-static test-boot test-fb test-panic test-gdb \
+      test-negative test-repro
+	@echo "test: all checks passed"
 
 clean:
 	rm -rf $(KOBJ) $(KERNEL) $(ISO_ROOT) $(ISO) $(BUILD)/negative $(BUILD)/repro \
-	       $(BUILD)/*.log $(BUILD)/*.fd
+	       $(BUILD)/panic $(BUILD)/host $(BUILD)/*.log $(BUILD)/*.fd $(BUILD)/*.ppm
 
 distclean:
 	rm -rf $(BUILD)

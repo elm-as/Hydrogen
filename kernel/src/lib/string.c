@@ -62,3 +62,18 @@ int memcmp(const void *a, const void *b, size_t n)
     }
     return 0;
 }
+
+size_t strlen(const char *s)
+{
+    size_t n = 0;
+
+    while (s[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+bool str_eq_n(const char *s, size_t n, const char *lit)
+{
+    return strlen(lit) == n && memcmp(s, lit, n) == 0;
+}

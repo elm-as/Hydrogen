@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Failure reporting test: boot kernels whose command line asks for a panic or
+# a failed assertion, and require a useful report on the serial port:
+# the HYDROGEN_PANIC marker, the message, the source location and a
+# backtrace, and no HYDROGEN_BOOT_OK afterwards.
+#
+# Usage: tools/test-panic.sh <kernel-elf> <limine-dir> <work-dir>
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+kernel="${1:?usage: test-panic.sh <kernel-elf> <limine-dir> <work-dir>}"
+limine="${2:?}"
+work="${3:?}"
+
+mkdir -p "$work"
+failures=0
+
+run_case() {
+    local name="$1" expect="$2" where="$3"
+    local conf="$work/$name.conf" iso="$work/$name.iso"
+
+    sed "s|^    path: .*|&\n    cmdline: hydrogen.test=$name|" "$here/../boot/limine.conf" > "$conf"
+    "$here/make-iso.sh" "$kernel" "$conf" "$limine" "$iso"
+
+    # A panic is the expected outcome; reaching BOOT_OK is the failure.
+    if ! HYDROGEN_FAIL_MARKERS="HYDROGEN_BOOT_OK|HYDROGEN_BOOT_FAILED" \
+        "$here/test-boot.sh" "$iso" "system halted" > "$work/$name.out" 2>&1; then
+        echo "  FAIL  $name: no complete panic report"
+        cat "$work/$name.out"
+        failures=$((failures + 1))
+        return
+    fi
+    local log="${iso%.iso}-serial.log"
+    local missing=""
+    grep -aq "HYDROGEN_PANIC: $expect" "$log" || missing="$missing message"
+    grep -aq "at \./kernel/src/$where:[0-9]" "$log" \
+        || grep -aq "at kernel/src/$where:[0-9]" "$log" || missing="$missing location"
+    grep -aqE "  #0 0xffffffff8" "$log" || missing="$missing backtrace"
+    if [ -n "$missing" ]; then
+        echo "  FAIL  $name: report lacks:$missing"
+        tr -d '\r' < "$log" | grep -a -A8 "HYDROGEN_PANIC" | head -n 12
+        failures=$((failures + 1))
+    else
+        echo "  ok    $name: $(tr -d '\r' < "$log" | grep -ao "HYDROGEN_PANIC: .*" | head -n 1)"
+    fi
+}
+
+echo "test-panic:"
+run_case panic "test panic requested on the command line" "kmain.c"
+run_case assert "assertion failed: one == 2" "kmain.c"
+
+if [ "$failures" -ne 0 ]; then
+    echo "test-panic: FAIL ($failures case(s))" >&2
+    exit 1
+fi
+echo "test-panic: PASS"

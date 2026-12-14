@@ -57,6 +57,9 @@ Never report a test as passed if it was not executed or if its result is ambiguo
 | `make toolchain` | `tools/check-toolchain.sh` | Every host tool is present at its pinned version; UEFI firmware found. |
 | `make test-static` | `tools/check-kernel.sh`, `tools/check-iso.sh` | Kernel is a static ELF64 x86-64 executable, entry `kmain` at or above `0xffffffff80000000`, Limine request section and debug info present, no W+X segment. ISO holds exactly the five expected files and a UEFI El Torito image. |
 | `make test-boot` | `tools/test-boot.sh` | QEMU (q35, edk2) boots the ISO through Limine and the kernel prints `HYDROGEN_BOOT_OK` on COM1. Fails on `HYDROGEN_BOOT_FAILED`, early QEMU exit or timeout. |
+| `make test-host` | `tests/host/test_lib.c` | Host-compiled unit tests for `lib/format.c` (printf engine: widths, flags, INT64_MIN, truncation, invalid specifiers) and `lib/cmdline.c` (whole-word keys, values). |
+| `make test-fb` | `tools/test-fb.sh` | QEMU screendump after boot: the kernel's banner bar, console text and background colours are on screen. |
+| `make test-panic` | `tools/test-panic.sh` | Kernels booted with `hydrogen.test=panic` / `hydrogen.test=assert` print `HYDROGEN_PANIC`, the message, `file:line`, a backtrace, and never reach `HYDROGEN_BOOT_OK`. |
 | `make test-gdb` | `tools/test-gdb.sh` | QEMU starts paused (CPU on the reset vector, no kernel output), GDB attaches, a hardware breakpoint stops in `kmain` before the kernel prints its marker. |
 | `make test-negative` | `tools/test-negative.sh` | The harness can fail: wrong marker, ISO without kernel, ISO content check and ELF check on wrong inputs must all report FAIL. |
 | `make test-repro` | `tools/test-repro.sh` | Two independent builds produce byte-identical `hydrogen.elf` and `hydrogen.iso`. |
