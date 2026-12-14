@@ -74,6 +74,11 @@ Pour y arriver, Hydrogen a appris à sauvegarder les registres de calcul à virg
 
 Hydrogen pilote une carte son **AC'97** (celle de QEMU, et de beaucoup de PC des années 2000) : 48 kHz, 16 bits, stéréo. Tapez `musique` pour entendre « Au clair de la lune ». Avec `make run`, le son sort des haut-parleurs du PC.
 
+Limites :
+- pas encore de musique dans DOOM : ses musiques sont des partitions pour un synthétiseur FM qu'il faudrait écrire ;
+- un seul programme peut jouer du son à la fois (pas de mélangeur entre programmes) ;
+- sans carte AC'97, comme sur les PC plus récents en HD Audio, les programmes restent muets.
+
 ### Son propre langage, en français
 
 Hydrogen a son langage de programmation, qui se lit comme l'algorithmique du lycée. On écrit `début`, `si ... alors`, `pour i de 1 à 10 faire`, et la commande `hy` l'exécute directement dans l'OS.
@@ -156,6 +161,8 @@ Le détail de chaque test et les résultats sont dans [`docs/TESTING.md`](docs/T
 | H7 | **Le langage Hydrogen**, en français façon algorithme | ✅ |
 | H8 | **DOOM** : FPU/SSE, bibliothèque C, DoomGeneric et Freedoom | ✅ |
 | H9 | Maturité : **son** ✅, réseau, multicœur, compilateur qui se compile lui-même | en cours |
+
+La suite pour H9 : il reste le réseau, le multicœur et le compilateur qui se compile lui-même. La musique de DOOM ou le démarrage en BIOS pour les vieux PC (issue #6) sont aussi possibles. Prochaine étape prévue : le réseau, avec une carte virtio-net puis une petite pile IP, jusqu'à répondre à un `ping`.
 
 Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : démarrer aussi en BIOS sur de vieilles machines (issue #6).
 
