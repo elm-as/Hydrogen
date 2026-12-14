@@ -33,6 +33,8 @@ has() { grep -qE -- "$1" <<<"$log"; }
 line_of() { grep -nE -- "$1" <<<"$log" | head -n 1 | cut -d: -f1; }
 
 echo "test-user:"
+check "FPU/SSE state kept per process (ADR 0013): two rounding modes, exact sums" \
+    'has "^\[fputest a\] FPU state preserved$" && has "^\[fputest b\] FPU state preserved$" && has "^\[fputest\] both processes kept their FPU state$"'
 check "ping printed 5 lines and finished" \
     '[ "$(grep -cE "^\[ping\] [1-5]/5" <<<"$log")" -eq 5 ] && has "^\[ping\] done"'
 check "pong printed 5 lines and finished" \

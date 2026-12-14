@@ -68,9 +68,27 @@ void sched_init(uint64_t boot_stack_top)
     kprintf("[sched] round-robin scheduler on, %d ms slices\n", 1000 / TIMER_HZ);
 }
 
+static uint8_t fpu_clean[FPU_STATE_SIZE] __attribute__((aligned(16)));
+
+void fpu_init(void)
+{
+    uint64_t cr0 = read_cr0();
+    cr0 |= 1ull << 1;            /* MP: WAIT/FWAIT honour TS */
+    cr0 &= ~(1ull << 2);         /* EM off: real FPU */
+    cr0 &= ~(1ull << 3);         /* TS off: no lazy switching */
+    write_cr0(cr0);
+    write_cr4(read_cr4() | (1ull << 9) | (1ull << 10)); /* OSFXSR, OSXMMEXCPT */
+    uint32_t mxcsr = 0x1F80;
+    __asm__ volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
+    fpu_save(fpu_clean);
+}
+
 struct interrupt_frame *sched_switch(struct interrupt_frame *frame)
 {
     current->frame = frame;
+    if (current->fpu != NULL) {
+        fpu_save(current->fpu);
+    }
     if (current->state == THREAD_RUNNING) {
         current->state = THREAD_READY;
     }
@@ -97,6 +115,9 @@ struct interrupt_frame *sched_switch(struct interrupt_frame *frame)
     }
 
     next->state = THREAD_RUNNING;
+    if (next->fpu != NULL && next != current) {
+        fpu_restore(next->fpu);
+    }
     current = next;
     set_kernel_stack(next->kstack_top);
     vmm_switch(next->process != NULL ? next->process->space : vmm_kernel_space());
@@ -249,11 +270,12 @@ int process_spawn(const char *name, const void *elf, size_t size, const char *co
 
     struct process *p = kzalloc(sizeof *p);
     struct thread *t = kzalloc(sizeof *t);
+    uint8_t *fpu = kzalloc(FPU_STATE_SIZE);
     address_space_t as = vmm_create_user_space();
     uint64_t kstack = vmm_alloc_kernel_stack(THREAD_KSTACK_PAGES);
     uint64_t user_rsp = 0;
 
-    if (p == NULL || t == NULL || as == 0 || kstack == 0 ||
+    if (p == NULL || t == NULL || fpu == NULL || as == 0 || kstack == 0 ||
         !load_segments(as, elf, &img) || !setup_user_stack(as, argv, argc, &user_rsp)) {
         *why = "out of memory";
         if (as != 0) {
@@ -264,6 +286,7 @@ int process_spawn(const char *name, const void *elf, size_t size, const char *co
         }
         kfree(p);
         kfree(t);
+        kfree(fpu);
         return -HY_ENOMEM;
     }
 
@@ -293,6 +316,8 @@ int process_spawn(const char *name, const void *elf, size_t size, const char *co
     t->kstack_top = kstack;
     t->kstack_pages = THREAD_KSTACK_PAGES;
     t->process = p;
+    t->fpu = fpu;
+    memcpy(fpu, fpu_clean, FPU_STATE_SIZE);
 
     uint64_t flags = cpu_save_flags_cli();
     procs[slot] = p;
@@ -381,6 +406,7 @@ size_t process_reap(void)
         struct process *p = victim->process;
         vmm_free_kernel_stack(victim->kstack_top, victim->kstack_pages);
         vmm_destroy_user_space(p->space);
+        kfree(victim->fpu);
         kfree(victim);
 
         /* The process stays a zombie (pid, status) until wait(). */

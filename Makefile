@@ -111,14 +111,13 @@ $(LIMINE_STAMP):
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
 USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
-             gui clock term paint viewer hy edit
+             gui clock term paint viewer hy edit fputest
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
     -ffreestanding -fno-builtin -nostdinc -isystem $(CLANG_RESOURCE_DIR)/include \
     -fno-stack-protector -fno-pic -fno-pie -fno-omit-frame-pointer \
     -fno-asynchronous-unwind-tables -fno-unwind-tables \
-    -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -O2 -g -ffile-prefix-map=$(CURDIR)=. \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
     -I user/include -I user/lib -I kernel/src -I lang -MMD -MP \

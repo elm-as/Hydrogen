@@ -210,6 +210,7 @@ void kmain(void)
 
     gdt_init();
     idt_init();
+    fpu_init();
     kprintf("[cpu] GDT, TSS and IDT loaded\n");
 
     pmm_init(&boot);
