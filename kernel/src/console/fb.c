@@ -4,9 +4,12 @@
 
 #include "console/font.h"
 
-#define SCALE   2
-#define CELL_W  (8 * SCALE)
-#define CELL_H  (8 * SCALE + 2) /* 2 px of line spacing */
+/* Glyphs are 8x8, drawn at 2x on screens of at least 1024x600 and at 1x
+ * below, so small windows still get a usable number of columns. */
+static uint32_t scale = 2;
+#define SCALE   scale
+#define CELL_W  (8 * scale)
+#define CELL_H  (8 * scale + 2) /* 2 px of line spacing */
 
 static struct fb_info fb;
 static bool ready;
@@ -34,6 +37,7 @@ void fb_init(const struct fb_info *info)
 {
     fb = *info;
     ready = true;
+    scale = (fb.width >= 1024 && fb.height >= 600) ? 2 : 1;
     col = row = 0;
     text_top = 0;
     fb_fill_rect(0, 0, fb.width, fb.height, bg);
@@ -160,4 +164,19 @@ void fb_console_set_top(uint32_t top_rows)
     }
     text_top = top_rows;
     col = row = 0;
+}
+
+uint32_t fb_console_cols(void)
+{
+    return ready ? cols() : 0;
+}
+
+uint32_t fb_console_cell_height(void)
+{
+    return CELL_H;
+}
+
+uint32_t fb_console_scale(void)
+{
+    return scale;
 }

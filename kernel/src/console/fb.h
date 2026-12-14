@@ -24,10 +24,18 @@ void fb_init(const struct fb_info *info);
 bool fb_ready(void);
 void fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
 
-/* Text console on top of the framebuffer, 8x8 glyphs drawn at 2x scale. */
+/* Text console on top of the framebuffer: 8x8 glyphs at 2x scale on screens
+ * of 1024x600 or more, 1x below. Lines longer than the screen wrap to the
+ * next line and the text area scrolls when full. */
 void fb_console_putc(char c);
 void fb_console_set_colors(uint32_t fg, uint32_t bg);
 /* Reserve `rows` pixel rows at the top of the screen (not scrolled). */
 void fb_console_set_top(uint32_t rows);
+
+/* Text columns that fit the screen width, height of a text line in pixels,
+ * and the glyph scale in use (all depend on the framebuffer size). */
+uint32_t fb_console_cols(void);
+uint32_t fb_console_cell_height(void);
+uint32_t fb_console_scale(void);
 
 #endif

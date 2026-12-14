@@ -17,6 +17,7 @@
 #include "boot/bootinfo.h"
 #include "console/console.h"
 #include "console/fb.h"
+#include "console/logo.h"
 #include "kmain.h"
 #include "ktest.h"
 #include "lib/cmdline.h"
@@ -48,8 +49,46 @@ static void banner(void)
     for (const char *t = " Hydrogen " HYDROGEN_VERSION; *t != '\0'; t++) {
         fb_console_putc(*t); /* title on screen only, serial has its banner */
     }
+
+    /* Logo under the bar, centred, only when it fits on one line per row:
+     * a narrow window gets the title bar alone rather than a broken logo. */
+    uint32_t top = 44;
+    uint32_t cols = fb_console_cols();
+    if (cols >= LOGO_WIDTH) {
+        uint32_t line_h = fb_console_cell_height();
+        fb_console_set_colors(FB_COLOR_ACCENT, FB_COLOR_BG);
+        fb_console_set_top(44);
+        for (size_t r = 0; r < LOGO_ROWS; r++) {
+            char line[LOGO_WIDTH + 1];
+            logo_row(r, line);
+            for (uint32_t i = 0; i < (cols - LOGO_WIDTH) / 2; i++) {
+                fb_console_putc(' ');
+            }
+            for (const char *c = line; *c != '\0'; c++) {
+                fb_console_putc(*c);
+            }
+            fb_console_putc('\n');
+        }
+        top = 44 + (LOGO_ROWS + 1) * line_h;
+    }
     fb_console_set_colors(FB_COLOR_FG, FB_COLOR_BG);
-    fb_console_set_top(44);
+    fb_console_set_top(top);
+    kprintf("[fb] %ux%u, glyph scale %u, %u columns, text from y=%u%s\n",
+            boot.framebuffer.width, boot.framebuffer.height, fb_console_scale(), cols, top,
+            cols >= LOGO_WIDTH ? "" : ", logo skipped (window too narrow)");
+}
+
+/* Serial terminals are assumed to be at least 80 columns wide. */
+static void serial_logo(void)
+{
+    serial_write("\n");
+    for (size_t r = 0; r < LOGO_ROWS; r++) {
+        char line[LOGO_WIDTH + 1];
+        logo_row(r, line);
+        serial_write("  ");
+        serial_write(line);
+        serial_write("\n");
+    }
 }
 
 static void print_memory_map(void)
@@ -136,6 +175,7 @@ void kmain(void)
     const char *why = NULL;
 
     serial_init();
+    serial_logo();
     serial_write("\nHydrogen " HYDROGEN_VERSION " (x86-64, UEFI, Limine)\n");
 
     if (!bootinfo_collect(&boot, &why)) {

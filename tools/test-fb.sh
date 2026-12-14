@@ -2,6 +2,7 @@
 # Framebuffer test: boot headless, wait for HYDROGEN_BOOT_OK, take a QEMU
 # screendump and check pixels that only the Hydrogen kernel draws:
 #   - the accent banner bar at the top (0x00A0E0),
+#   - the HYDROGEN logo in the accent colour under the bar, when it fits;
 #   - console text in the foreground colour (0xE6E6E6) on the first log line,
 #   - the console background (0x101820) in the bottom-right corner.
 #
@@ -74,8 +75,22 @@ check_pixel "banner bar" 4 4 "0 160 224"
 check_pixel "banner bar" $((width - 5)) 30 "0 160 224"
 check_pixel "background" $((width - 1)) $((height - 1)) "16 24 32"
 
-# First log line starts at y = 44; glyph row 3 at 2x scale is y = 50.
-row_y=50
+# The kernel logs where the text area starts (below the logo) and the glyph
+# scale it picked for this screen size; glyph row 3 of the first line must
+# hold text pixels.
+fbline="$(grep -aoE "\[fb\] [0-9]+x[0-9]+, glyph scale [0-9]+, [0-9]+ columns, text from y=[0-9]+" "$log" | head -n 1)"
+[ -n "$fbline" ] || fail "kernel did not log the console geometry"
+scale="$(sed -E 's/.*glyph scale ([0-9]+).*/\1/' <<<"$fbline")"
+text_top="$(sed -E 's/.*text from y=([0-9]+).*/\1/' <<<"$fbline")"
+row_y=$((text_top + 3 * scale))
+
+# The logo is drawn in the accent colour between the bar and the text.
+if [ "$text_top" -gt 44 ]; then
+    logo_px=$(od -An -tu1 -v -j $((header_len + 44 * width * 3)) -N $(((text_top - 44) * width * 3)) "$shot" \
+        | awk '{for(i=1;i<=NF;i++){v[n%3]=$i;n++;if(n%3==0&&v[0]==0&&v[1]==160&&v[2]==224)c++}} END{print c+0}')
+    [ "$logo_px" -gt 100 ] || fail "no logo pixels under the banner (found $logo_px)"
+    checks=$((checks + 1))
+fi
 text_bytes=$(od -An -tu1 -v -j $((header_len + row_y * width * 3)) -N $((400 * 3)) "$shot" \
     | xargs -n 3 | grep -c "^230 230 230$" || true)
 [ "$text_bytes" -gt 10 ] || fail "no console text pixels on the first log line (found $text_bytes)"
