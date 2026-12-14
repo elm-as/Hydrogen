@@ -30,6 +30,7 @@
 #include "arch/x86_64/ioapic.h"
 #include "drivers/pci.h"
 #include "drivers/ps2kbd.h"
+#include "drivers/input.h"
 #include "drivers/virtio_blk.h"
 #include "fs/fat32.h"
 #include "fs/tar.h"
@@ -398,6 +399,7 @@ static void kmain_on_kernel_stack(void)
     bool us = cmdline_get(boot.cmdline, "hydrogen.kbd", &v, &n) && str_eq_n(v, n, "us");
     if (ioapic_init(boot.rsdp)) {
         ps2kbd_init(us);
+        mouse_init();
     }
     start_init();
     reaper_loop();

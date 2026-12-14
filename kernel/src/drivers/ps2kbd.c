@@ -15,6 +15,7 @@
 #include "arch/x86_64/ioapic.h"
 #include "console/console.h"
 #include "console/tty.h"
+#include "drivers/input.h"
 
 #define KBD_DATA   0x60
 #define KBD_STATUS 0x64
@@ -89,11 +90,29 @@ static const char us_shift[0x58] = {
 static const char *plain = fr_plain;
 static const char *shifted = fr_shift;
 static const char *altgr = fr_altgr;
-static bool shift_l, shift_r, ctrl, alt_gr, prefix_e0;
+static bool shift_l, shift_r, ctrl, alt, alt_gr, prefix_e0;
+
+static uint32_t modifiers(void)
+{
+    return ((shift_l || shift_r) ? HY_MOD_SHIFT : 0) | (ctrl ? HY_MOD_CTRL : 0) | (alt ? HY_MOD_ALT : 0) |
+           (alt_gr ? HY_MOD_ALTGR : 0);
+}
+
+static char translate(uint8_t code)
+{
+    if (code >= 0x58) {
+        return 0;
+    }
+    if (alt_gr && altgr != NULL) {
+        return altgr[code];
+    }
+    return (shift_l || shift_r) ? shifted[code] : plain[code];
+}
 
 static struct interrupt_frame *on_key(struct interrupt_frame *f)
 {
-    while (inb(KBD_STATUS) & 1) {
+    /* Bit 5 of the status: the byte comes from the mouse, not for us. */
+    while ((inb(KBD_STATUS) & 0x21) == 0x01) {
         uint8_t sc = inb(KBD_DATA);
         if (sc == 0xE0) {
             prefix_e0 = true;
@@ -112,23 +131,34 @@ static struct interrupt_frame *on_key(struct interrupt_frame *f)
             ctrl = !release;
         } else if (code == SC_ALT && e0) {
             alt_gr = !release;
-        } else if (!release && code < 0x58) {
-            if (e0 && code == 0x1C) {
+        } else if (code == SC_ALT) {
+            alt = !release;
+        }
+
+        if (input_owner() != 0) {
+            /* A graphical program owns the screen: raw events (ADR 0011). */
+            struct hy_input_event ev = {
+                .type = release ? HY_EV_KEY_UP : HY_EV_KEY_DOWN,
+                .code = (uint32_t)code | (e0 ? 0x80u : 0u),
+                .ch = (uint32_t)(uint8_t)(e0 ? (code == 0x1C ? '\n' : 0) : translate(code)),
+                .mods = modifiers(),
+            };
+            input_push(&ev);
+            continue;
+        }
+
+        if (release || code == SC_LSHIFT || code == SC_RSHIFT || code == SC_CTRL || code == SC_ALT) {
+            continue;
+        }
+        if (e0) {
+            if (code == 0x1C) {
                 tty_input('\n'); /* keypad Enter */
-                continue;
             }
-            if (e0) {
-                continue; /* arrows and other extended keys: later */
-            }
-            char c;
-            if (alt_gr && altgr != NULL) {
-                c = altgr[code];
-            } else {
-                c = (shift_l || shift_r) ? shifted[code] : plain[code];
-            }
-            if (c != 0 && !ctrl) {
-                tty_input(c);
-            }
+            continue; /* arrows and other extended keys: later */
+        }
+        char c = translate(code);
+        if (c != 0 && !ctrl) {
+            tty_input(c);
         }
     }
     apic_eoi();

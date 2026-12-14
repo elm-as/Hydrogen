@@ -83,7 +83,10 @@ int main(int argc, char **argv)
     for (;;) {
         hy_puts("hydrogen$ ");
         long n = hy_read(0, line, sizeof line - 1);
-        if (n <= 0) {
+        if (n == 0) {
+            hy_exit(0); /* input closed (e.g. the terminal window went away) */
+        }
+        if (n < 0) {
             continue;
         }
         line[n] = '\0';

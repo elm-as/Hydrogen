@@ -6,6 +6,8 @@
 #include "arch/x86_64/percpu.h"
 #include "console/console.h"
 #include "fs/vfs.h"
+#include "ipc/ipc.h"
+#include "proc/syscall.h"
 #include "lib/elf.h"
 #include "lib/string.h"
 #include "mm/heap.h"
@@ -274,6 +276,7 @@ int process_spawn(const char *name, const void *elf, size_t size, const char *co
     memcpy(p->name, name, n);
     p->space = as;
     p->thread = t;
+    p->mmap_next = USER_MMAP_BASE;
 
     /* The first run of the thread "returns" from this frame into ring 3. */
     struct interrupt_frame *f = (struct interrupt_frame *)(kstack - sizeof *f);
@@ -333,6 +336,16 @@ struct interrupt_frame *process_exit_current(struct interrupt_frame *frame, int 
             p->files[i] = NULL;
         }
     }
+    /* The pages stay mapped until the reaper frees the address space;
+     * nothing runs in it any more. */
+    for (int i = 0; i < PROC_MAX_MAPS; i++) {
+        if (p->maps[i] != NULL) {
+            shm_put(p->maps[i]);
+            p->maps[i] = NULL;
+        }
+    }
+    service_drop_owner(p->pid);
+    fb_release_owner(p->pid);
     /* Orphans go to init, which reaps them (ADR 0010). */
     for (int i = 0; i < PROC_MAX; i++) {
         if (procs[i] != NULL && procs[i]->ppid == p->pid) {

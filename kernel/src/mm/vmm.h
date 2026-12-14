@@ -13,6 +13,7 @@
 #define PTE_USER     (1ull << 2)
 #define PTE_PWT      (1ull << 3)
 #define PTE_PCD      (1ull << 4)
+#define PTE_SHARED   (1ull << 9)  /* OS bit: frame owned elsewhere (shm, framebuffer) */
 #define PTE_NX       (1ull << 63)
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ull
 

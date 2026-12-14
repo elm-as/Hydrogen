@@ -436,3 +436,10 @@ int main(int argc, char **argv)
     printf("fs tests: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
+
+/* The VFS calls this for IPC objects; host tests never create any. */
+void ipc_object_release(enum file_kind kind, void *obj)
+{
+    (void)kind;
+    (void)obj;
+}

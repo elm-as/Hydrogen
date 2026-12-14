@@ -124,9 +124,21 @@ static void newline(void)
     }
 }
 
+static bool console_enabled = true;
+
+void fb_console_set_enabled(bool on)
+{
+    console_enabled = on;
+}
+
+const struct fb_info *fb_current(void)
+{
+    return ready ? &fb : NULL;
+}
+
 void fb_console_putc(char c)
 {
-    if (!ready || cols() == 0 || rows() == 0) {
+    if (!ready || !console_enabled || cols() == 0 || rows() == 0) {
         return;
     }
     switch (c) {

@@ -13,6 +13,9 @@
 #include "proc/proc.h"
 #include "proc/syscall.h"
 #include "console/tty.h"
+#include "console/console.h"
+#include "drivers/input.h"
+#include "ipc/ipc.h"
 #include "fs/path.h"
 #include "fs/vfs.h"
 #include "lib/string.h"
@@ -28,6 +31,8 @@
 /* Internal result: the call cannot finish now. The thread blocks and the
  * call runs again from the start when the thread is woken (ADR 0010). */
 #define RESTART_CALL 0x7FFFFFFFFFFFFFFFll
+/* Same, but sleep one timer tick instead of waiting for a wake-up. */
+#define RESTART_SLEEP 0x7FFFFFFFFFFFFFFEll
 
 bool user_range_ok(uint64_t addr, uint64_t len, bool writable)
 {
@@ -67,12 +72,90 @@ static int user_path(uint64_t addr, char *out)
     return -HY_ENAMETOOLONG;
 }
 
-static struct file *fd_file(uint64_t fd)
+static struct file *fd_any(uint64_t fd)
 {
-    if (fd < FIRST_FILE_FD || fd >= PROC_MAX_FILES) {
+    if (fd >= PROC_MAX_FILES) {
         return NULL;
     }
     return sched_current()->process->files[fd];
+}
+
+/* A descriptor that refers to a file or directory. */
+static struct file *fd_file(uint64_t fd)
+{
+    struct file *f = fd_any(fd);
+    return f != NULL && f->kind == FILE_VNODE ? f : NULL;
+}
+
+static int install_fd(struct file *f)
+{
+    struct process *p = sched_current()->process;
+    for (int fd = FIRST_FILE_FD; fd < PROC_MAX_FILES; fd++) {
+        if (p->files[fd] == NULL) {
+            p->files[fd] = f;
+            return fd;
+        }
+    }
+    return -HY_EMFILE;
+}
+
+static struct file *new_file(enum file_kind kind, void *obj)
+{
+    struct file *f = kzalloc(sizeof *f);
+    if (f != NULL) {
+        f->kind = kind;
+        f->obj = obj;
+        f->refs = 1;
+        f->flags = HY_O_RDWR;
+    }
+    return f;
+}
+
+static struct chan_end *fd_chan(uint64_t fd)
+{
+    struct file *f = fd_any(fd);
+    return f != NULL && f->kind == FILE_CHAN ? f->obj : NULL;
+}
+
+/* Byte-stream use of a channel by read() and write(): one message per
+ * call, 256 bytes at most (ADR 0011). */
+static int64_t chan_read_bytes(struct chan_end *e, uint64_t buf, uint64_t len)
+{
+    if (!user_range_ok(buf, len, true)) {
+        return -HY_EFAULT;
+    }
+    struct chan_msg m;
+    bool block;
+    int n = chan_recv(e, &m, &block);
+    if (block) {
+        return RESTART_CALL;
+    }
+    if (m.file != NULL && n > 0) {
+        file_release(m.file);
+    }
+    size_t copy = (size_t)n < len ? (size_t)n : len;
+    memcpy((void *)(uintptr_t)buf, m.data, copy);
+    return (int64_t)copy;
+}
+
+static int64_t chan_write_bytes(struct chan_end *e, uint64_t buf, uint64_t len)
+{
+    if (!user_range_ok(buf, len, false)) {
+        return -HY_EFAULT;
+    }
+    uint64_t done = 0;
+    while (done < len) {
+        size_t n = len - done < CHAN_MSG_MAX ? len - done : CHAN_MSG_MAX;
+        int r = chan_send(e, (const void *)(uintptr_t)(buf + done), n, NULL);
+        if (r == -HY_EAGAIN) {
+            return done > 0 ? (int64_t)done : RESTART_CALL;
+        }
+        if (r < 0) {
+            return done > 0 ? (int64_t)done : r;
+        }
+        done += n;
+    }
+    return (int64_t)done;
 }
 
 static bool fs_writable(struct vnode *v)
@@ -141,7 +224,11 @@ static int64_t sys_open(uint64_t upath, uint64_t flags)
 
 static int64_t sys_read(uint64_t fd, uint64_t buf, uint64_t len)
 {
-    if (fd == 0) {
+    struct chan_end *ce = fd_chan(fd);
+    if (ce != NULL) {
+        return chan_read_bytes(ce, buf, len > CHAN_MSG_MAX ? CHAN_MSG_MAX : len);
+    }
+    if (fd == 0 && fd_any(0) == NULL) {
         if (!user_range_ok(buf, len, true)) {
             return -HY_EFAULT;
         }
@@ -197,12 +284,9 @@ static int64_t file_write(struct file *f, uint64_t buf, uint64_t len)
 
 static int64_t sys_close(uint64_t fd)
 {
-    if (fd < FIRST_FILE_FD) {
-        return fd <= 2 ? 0 : -HY_EBADF;
-    }
-    struct file *f = fd_file(fd);
+    struct file *f = fd_any(fd);
     if (f == NULL) {
-        return -HY_EBADF;
+        return fd <= 2 ? 0 : -HY_EBADF;
     }
     sched_current()->process->files[fd] = NULL;
     file_release(f);
@@ -321,8 +405,20 @@ static int64_t sys_unlink(uint64_t upath)
 
 /* ---- Programs (ADR 0010) ------------------------------------------- */
 
-static int64_t sys_spawn(uint64_t upath, uint64_t uargv)
+static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t ufdmap)
 {
+    int32_t fdmap[3] = { -1, -1, -1 };
+    if (ufdmap != 0) {
+        if (!user_range_ok(ufdmap, sizeof fdmap, false)) {
+            return -HY_EFAULT;
+        }
+        memcpy(fdmap, (const void *)(uintptr_t)ufdmap, sizeof fdmap);
+        for (int i = 0; i < 3; i++) {
+            if (fdmap[i] != -1 && fd_any((uint64_t)(int64_t)fdmap[i]) == NULL) {
+                return -HY_EBADF;
+            }
+        }
+    }
     char path[HY_PATH_MAX + 1];
     int r = user_path(upath, path);
     if (r != 0) {
@@ -396,7 +492,371 @@ static int64_t sys_spawn(uint64_t upath, uint64_t uargv)
     r = process_spawn(path + name_at, image, size, argv, argc, sched_current()->process->pid, &why);
     kfree(image);
     kfree(text);
+    if (r > 0) {
+        /* The child is not running yet (interrupts are off): give it the
+         * mapped descriptors as its 0, 1 and 2, or else the parent's own
+         * 0, 1 and 2 (none means the console). */
+        struct process *child = process_find(r);
+        for (int i = 0; i < 3; i++) {
+            struct file *f = fdmap[i] != -1 ? fd_any((uint64_t)(int64_t)fdmap[i]) : fd_any((uint64_t)i);
+            if (f != NULL) {
+                f->refs++;
+                child->files[i] = f;
+            }
+        }
+    }
     return r;
+}
+
+/* ---- Graphics, IPC and input (ADR 0011) ---------------------------- */
+
+static int fb_owner;
+
+void fb_release_owner(int pid)
+{
+    if (pid == 0 || fb_owner != pid) {
+        return;
+    }
+    fb_owner = 0;
+    input_set_owner(0);
+    const struct fb_info *fb = fb_current();
+    if (fb != NULL) {
+        struct fb_info copy = *fb;
+        fb_init(&copy); /* clears the screen */
+        fb_console_set_enabled(true);
+    }
+    kprintf("[fb] screen returned to the text console\n");
+}
+
+static int64_t sys_fb_acquire(uint64_t uinfo)
+{
+    const struct fb_info *fb = fb_current();
+    struct process *p = sched_current()->process;
+    if (fb == NULL) {
+        return -HY_ENOSYS;
+    }
+    if (!user_range_ok(uinfo, sizeof(struct hy_fb_info), true)) {
+        return -HY_EFAULT;
+    }
+    if (fb_owner != 0) {
+        return -HY_EBUSY;
+    }
+    uint64_t phys = virt_to_phys_hhdm((const void *)(uintptr_t)fb->base);
+    uint64_t bytes = (uint64_t)fb->pitch * fb->height;
+    for (uint64_t off = 0; off < bytes; off += PAGE_SIZE) {
+        if (!vmm_map(p->space, USER_FB_BASE + off, phys + off,
+                     PTE_USER | PTE_WRITE | PTE_NX | PTE_SHARED)) {
+            return -HY_ENOMEM;
+        }
+    }
+    fb_owner = p->pid;
+    fb_console_set_enabled(false);
+    input_set_owner(p->pid);
+    struct hy_fb_info info = {
+        .addr = USER_FB_BASE, .width = fb->width, .height = fb->height, .pitch = fb->pitch,
+        .bpp = 32, .red_shift = fb->red_shift, .green_shift = fb->green_shift,
+        .blue_shift = fb->blue_shift,
+    };
+    memcpy((void *)(uintptr_t)uinfo, &info, sizeof info);
+    kprintf("[fb] pid %d owns the screen\n", p->pid);
+    return 0;
+}
+
+static int64_t sys_shm_create(uint64_t pages)
+{
+    struct shm *s = shm_create(pages);
+    if (s == NULL) {
+        return pages == 0 || pages > SHM_MAX_PAGES ? -HY_EINVAL : -HY_ENOMEM;
+    }
+    struct file *f = new_file(FILE_SHM, s);
+    if (f == NULL) {
+        shm_put(s);
+        return -HY_ENOMEM;
+    }
+    int fd = install_fd(f);
+    if (fd < 0) {
+        file_release(f);
+    }
+    return fd;
+}
+
+static int64_t sys_shm_map(uint64_t fd)
+{
+    struct file *f = fd_any(fd);
+    if (f == NULL || f->kind != FILE_SHM) {
+        return -HY_EBADF;
+    }
+    struct process *p = sched_current()->process;
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX_MAPS && slot < 0; i++) {
+        if (p->maps[i] == NULL) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        return -HY_ENOMEM;
+    }
+    struct shm *s = f->obj;
+    uint64_t base = p->mmap_next;
+    for (size_t i = 0; i < s->pages; i++) {
+        if (!vmm_map(p->space, base + i * PAGE_SIZE, s->frames[i],
+                     PTE_USER | PTE_WRITE | PTE_NX | PTE_SHARED)) {
+            return -HY_ENOMEM;
+        }
+    }
+    shm_get(s);
+    p->maps[slot] = s;
+    p->map_base[slot] = base;
+    p->mmap_next = base + (s->pages + 1) * PAGE_SIZE; /* one unmapped page between */
+    return (int64_t)base;
+}
+
+static int64_t sys_shm_unmap(uint64_t addr)
+{
+    struct process *p = sched_current()->process;
+    for (int i = 0; i < PROC_MAX_MAPS; i++) {
+        if (p->maps[i] != NULL && p->map_base[i] == addr) {
+            struct shm *s = p->maps[i];
+            for (size_t k = 0; k < s->pages; k++) {
+                vmm_unmap(p->space, addr + k * PAGE_SIZE);
+            }
+            p->maps[i] = NULL;
+            p->map_base[i] = 0;
+            shm_put(s);
+            return 0;
+        }
+    }
+    return -HY_EINVAL;
+}
+
+static int64_t sys_chan_create(uint64_t ufds)
+{
+    if (!user_range_ok(ufds, 2 * sizeof(int32_t), true)) {
+        return -HY_EFAULT;
+    }
+    struct chan_end *a, *b;
+    if (!chan_create(&a, &b)) {
+        return -HY_ENOMEM;
+    }
+    struct file *fa = new_file(FILE_CHAN, a);
+    struct file *fb = new_file(FILE_CHAN, b);
+    if (fa == NULL || fb == NULL) {
+        if (fa != NULL) { file_release(fa); } else { chan_put(a); }
+        if (fb != NULL) { file_release(fb); } else { chan_put(b); }
+        return -HY_ENOMEM;
+    }
+    int da = install_fd(fa);
+    int db = da >= 0 ? install_fd(fb) : -HY_EMFILE;
+    if (db < 0) {
+        if (da >= 0) {
+            sched_current()->process->files[da] = NULL;
+        }
+        file_release(fa);
+        file_release(fb);
+        return -HY_EMFILE;
+    }
+    int32_t fds[2] = { da, db };
+    memcpy((void *)(uintptr_t)ufds, fds, sizeof fds);
+    return 0;
+}
+
+static int64_t sys_chan_send(uint64_t fd, uint64_t umsg, uint64_t flags)
+{
+    struct chan_end *e = fd_chan(fd);
+    if (e == NULL) {
+        return -HY_EBADF;
+    }
+    struct hy_msg m;
+    if (!user_range_ok(umsg, sizeof m, false)) {
+        return -HY_EFAULT;
+    }
+    memcpy(&m, (const void *)(uintptr_t)umsg, sizeof m);
+    if (m.len > CHAN_MSG_MAX) {
+        return -HY_EINVAL;
+    }
+    if (!user_range_ok((uint64_t)(uintptr_t)m.data, m.len, false)) {
+        return -HY_EFAULT;
+    }
+    struct file *carried = NULL;
+    if (m.fd != -1) {
+        carried = fd_any((uint64_t)(int64_t)m.fd);
+        if (carried == NULL) {
+            return -HY_EBADF;
+        }
+        carried->refs++;
+    }
+    int r = chan_send(e, m.data, m.len, carried);
+    if (r != 0 && carried != NULL) {
+        carried->refs--;
+    }
+    if (r == -HY_EAGAIN) {
+        if (flags & HY_NONBLOCK) {
+            e->peer->writer = NULL;
+            return -HY_EAGAIN;
+        }
+        return RESTART_CALL;
+    }
+    return r;
+}
+
+static int64_t sys_chan_recv(uint64_t fd, uint64_t umsg, uint64_t flags)
+{
+    struct chan_end *e = fd_chan(fd);
+    if (e == NULL) {
+        return -HY_EBADF;
+    }
+    struct hy_msg m;
+    if (!user_range_ok(umsg, sizeof m, true)) {
+        return -HY_EFAULT;
+    }
+    memcpy(&m, (const void *)(uintptr_t)umsg, sizeof m);
+    if (!user_range_ok((uint64_t)(uintptr_t)m.data, m.len, true)) {
+        return -HY_EFAULT;
+    }
+    if (e->count > 0 && e->queue[e->head].file != NULL) {
+        /* Make sure the carried fd has a slot before taking the message. */
+        struct process *p = sched_current()->process;
+        bool free_slot = false;
+        for (int i = FIRST_FILE_FD; i < PROC_MAX_FILES; i++) {
+            free_slot = free_slot || p->files[i] == NULL;
+        }
+        if (!free_slot) {
+            return -HY_EMFILE;
+        }
+    }
+    if (e->count > 0 && e->queue[e->head].len > m.len) {
+        return -HY_EINVAL; /* buffer too small; the message stays queued */
+    }
+    struct chan_msg msg;
+    bool block;
+    int n = chan_recv(e, &msg, &block);
+    if (block) {
+        return (flags & HY_NONBLOCK) ? -HY_EAGAIN : RESTART_CALL;
+    }
+    m.len = (uint32_t)n;
+    m.fd = -1;
+    if (n > 0) {
+        memcpy(m.data, msg.data, (size_t)n);
+        if (msg.file != NULL) {
+            m.fd = install_fd(msg.file);
+        }
+    }
+    memcpy((void *)(uintptr_t)umsg, &m, sizeof m);
+    return n;
+}
+
+static int64_t sys_input_read(uint64_t ubuf, uint64_t max)
+{
+    if (input_owner() != sched_current()->process->pid) {
+        return -HY_EPERM;
+    }
+    if (max > 64) {
+        max = 64;
+    }
+    if (!user_range_ok(ubuf, max * sizeof(struct hy_input_event), true)) {
+        return -HY_EFAULT;
+    }
+    struct hy_input_event ev[64];
+    size_t n = input_pop(ev, max);
+    memcpy((void *)(uintptr_t)ubuf, ev, n * sizeof ev[0]);
+    return (int64_t)n;
+}
+
+static bool fd_readable(int32_t fd)
+{
+    if (fd == HY_POLL_INPUT) {
+        return input_owner() == sched_current()->process->pid && input_pending() > 0;
+    }
+    struct file *f = fd_any((uint64_t)(int64_t)fd);
+    if (f == NULL) {
+        return false;
+    }
+    if (f->kind == FILE_CHAN) {
+        return chan_readable(f->obj);
+    }
+    return true;
+}
+
+/* Returns how many entries are readable. Waits by re-checking every
+ * timer tick until then or the timeout (ADR 0011). */
+static int64_t sys_poll(uint64_t ufds, uint64_t count, int64_t timeout_ms)
+{
+    struct thread *t = sched_current();
+    if (count > 16) {
+        return -HY_EINVAL;
+    }
+    if (!user_range_ok(ufds, count * sizeof(struct hy_pollfd), true)) {
+        return -HY_EFAULT;
+    }
+    struct hy_pollfd fds[16];
+    memcpy(fds, (const void *)(uintptr_t)ufds, count * sizeof fds[0]);
+    int64_t ready = 0;
+    for (uint64_t i = 0; i < count; i++) {
+        fds[i].revents = fd_readable(fds[i].fd) ? 1 : 0;
+        ready += fds[i].revents;
+    }
+    uint64_t now = timer_ticks();
+    if (ready == 0 && timeout_ms != 0) {
+        if (t->poll_deadline == 0) {
+            t->poll_deadline = timeout_ms < 0 ? UINT64_MAX
+                                              : now + ((uint64_t)timeout_ms * TIMER_HZ + 999) / 1000;
+        }
+        if (now < t->poll_deadline) {
+            return RESTART_SLEEP;
+        }
+    }
+    t->poll_deadline = 0;
+    memcpy((void *)(uintptr_t)ufds, fds, count * sizeof fds[0]);
+    return ready;
+}
+
+static int64_t sys_service_register(uint64_t uname, uint64_t fd)
+{
+    char name[32];
+    size_t n = 0;
+    for (; n < sizeof name; n++) {
+        if (!user_range_ok(uname + n, 1, false)) {
+            return -HY_EFAULT;
+        }
+        name[n] = *(const char *)(uintptr_t)(uname + n);
+        if (name[n] == '\0') {
+            break;
+        }
+    }
+    struct file *f = fd_any(fd);
+    if (f == NULL || f->kind != FILE_CHAN) {
+        return -HY_EBADF;
+    }
+    return n == sizeof name ? -HY_ENAMETOOLONG
+                            : service_register(name, n, f, sched_current()->process->pid);
+}
+
+static int64_t sys_service_connect(uint64_t uname)
+{
+    char name[32];
+    size_t n = 0;
+    for (; n < sizeof name; n++) {
+        if (!user_range_ok(uname + n, 1, false)) {
+            return -HY_EFAULT;
+        }
+        name[n] = *(const char *)(uintptr_t)(uname + n);
+        if (name[n] == '\0') {
+            break;
+        }
+    }
+    if (n == sizeof name) {
+        return -HY_ENAMETOOLONG;
+    }
+    struct file *f;
+    int r = service_connect(name, n, &f);
+    if (r != 0) {
+        return r;
+    }
+    int fd = install_fd(f);
+    if (fd < 0) {
+        file_release(f);
+    }
+    return fd;
 }
 
 static int64_t sys_wait(int64_t pid, uint64_t ustatus)
@@ -418,7 +878,11 @@ static int64_t sys_wait(int64_t pid, uint64_t ustatus)
 
 static int64_t sys_write(uint64_t fd, uint64_t buf, uint64_t len)
 {
-    if (fd >= FIRST_FILE_FD) {
+    struct chan_end *ce = fd_chan(fd);
+    if (ce != NULL) {
+        return chan_write_bytes(ce, buf, len);
+    }
+    if (fd >= FIRST_FILE_FD || fd_any(fd) != NULL) {
         struct file *f = fd_file(fd);
         return f != NULL ? file_write(f, buf, len) : -HY_EBADF;
     }
@@ -490,7 +954,7 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
         ret = sys_unlink(a0);
         break;
     case HY_SYS_SPAWN:
-        ret = sys_spawn(a0, a1);
+        ret = sys_spawn(a0, a1, a2);
         break;
     case HY_SYS_WAIT:
         ret = sys_wait((int64_t)a0, a1);
@@ -498,14 +962,55 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
     case HY_SYS_GETPPID:
         ret = t->process->ppid;
         break;
+    case HY_SYS_FB_ACQUIRE:
+        ret = sys_fb_acquire(a0);
+        break;
+    case HY_SYS_SHM_CREATE:
+        ret = sys_shm_create(a0);
+        break;
+    case HY_SYS_SHM_MAP:
+        ret = sys_shm_map(a0);
+        break;
+    case HY_SYS_CHAN_CREATE:
+        ret = sys_chan_create(a0);
+        break;
+    case HY_SYS_CHAN_SEND:
+        ret = sys_chan_send(a0, a1, a2);
+        break;
+    case HY_SYS_CHAN_RECV:
+        ret = sys_chan_recv(a0, a1, a2);
+        break;
+    case HY_SYS_INPUT_READ:
+        ret = sys_input_read(a0, a1);
+        break;
+    case HY_SYS_POLL:
+        ret = sys_poll(a0, a1, (int64_t)a2);
+        break;
+    case HY_SYS_SERVICE_REGISTER:
+        ret = sys_service_register(a0, a1);
+        break;
+    case HY_SYS_SERVICE_CONNECT:
+        ret = sys_service_connect(a0);
+        break;
+    case HY_SYS_SHM_UNMAP:
+        ret = sys_shm_unmap(a0);
+        break;
+    case HY_SYS_UPTIME_MS:
+        ret = (int64_t)(timer_ticks() * (1000 / TIMER_HZ));
+        break;
     default:
         ret = -HY_ENOSYS;
         break;
     }
-    if (ret == RESTART_CALL) {
-        /* Block, then execute the same syscall instruction again. */
+    if (ret == RESTART_CALL || ret == RESTART_SLEEP) {
+        /* Block (or sleep a tick), then execute the same syscall again. */
         f->rip -= 2;
-        t->state = THREAD_BLOCKED;
+        if (ret == RESTART_CALL) {
+            t->state = THREAD_BLOCKED;
+        } else {
+            t->state = THREAD_SLEEPING;
+            t->wake_tick = timer_ticks() + 1;
+        }
         return sched_switch(f);
     }
     f->rax = (uint64_t)ret;

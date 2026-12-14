@@ -15,6 +15,7 @@
 #define PROC_MAX 64      /* processes, zombies included */
 #define PROC_MAX_ARGS 32
 #define PROC_ARGS_BYTES 4096
+#define PROC_MAX_MAPS 32  /* shared memory mappings */
 
 enum thread_state {
     THREAD_READY,
@@ -38,6 +39,9 @@ struct process {
     address_space_t space;
     int exit_status;
     struct file *files[PROC_MAX_FILES]; /* open file table (H4) */
+    struct shm *maps[PROC_MAX_MAPS];     /* mapped shared memory (H6) */
+    uint64_t map_base[PROC_MAX_MAPS];    /* where each one is mapped */
+    uint64_t mmap_next;                  /* next free address for mappings */
 };
 
 struct thread {
@@ -47,6 +51,7 @@ struct thread {
     uint64_t kstack_top;
     size_t kstack_pages;
     uint64_t wake_tick;
+    uint64_t poll_deadline; /* tick at which a pending poll() times out, 0 if none */
     struct process *process;       /* NULL for kernel threads */
     struct thread *next;           /* circular list of all threads */
 };

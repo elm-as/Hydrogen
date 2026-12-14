@@ -129,7 +129,7 @@ check_not() {
 echo "test-shell:"
 check "keyboard driver up with AZERTY" '^\[kbd\] PS/2 keyboard on IRQ 1, layout fr \(AZERTY\)'
 check "help lists the commands" '^Commandes : help, echo, exit'
-check "backspace corrected the typo (uname ran)" '^Hydrogen 0\.5\.0-h5 x86_64'
+check "backspace corrected the typo (uname ran)" '^Hydrogen [0-9]+\.[0-9]+\.[0-9]+-h[0-9]+ x86_64'
 check "AZERTY letters, digits and punctuation typed exactly" '^AZERTY azerty qsdfgm wxcvbn 0123456789 /-_\.:,!$'
 check "ls /bin lists programs" '^spawntest$'
 check "cat /etc/motd" '^Welcome to Hydrogen\.$'

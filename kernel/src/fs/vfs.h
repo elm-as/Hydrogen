@@ -71,8 +71,17 @@ int vfs_lookup(const char *path, struct vnode **out);
  * its last component. -HY_EINVAL for "/". */
 int vfs_lookup_parent(const char *path, struct vnode **dir, const char **name, size_t *len);
 
-/* Open file description, shared by fds (reference counted). */
+/* Open file description, shared by fds (reference counted). Besides
+ * files and directories it can hold the IPC objects of ADR 0011. */
+enum file_kind {
+    FILE_VNODE,
+    FILE_SHM,  /* obj: struct shm */
+    FILE_CHAN, /* obj: struct chan_end */
+};
+
 struct file {
+    enum file_kind kind;
+    void *obj;
     struct vnode *vnode;
     uint64_t offset;
     uint32_t flags;
@@ -80,5 +89,8 @@ struct file {
 };
 
 void file_release(struct file *f);
+
+/* Implemented by ipc/ipc.c (kernel) or by a stub (host tests). */
+void ipc_object_release(enum file_kind kind, void *obj);
 
 #endif

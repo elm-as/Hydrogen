@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.5.0-h5
+HYDROGEN_VERSION := 0.6.0-h6
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -102,7 +102,8 @@ $(LIMINE_STAMP):
 # ---- User programs (ADR 0008): static ELF64, project-owned runtime -------
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
-USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest
+USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
+             gui clock term paint viewer
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -114,7 +115,8 @@ UCFLAGS := \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
     -I user/include -I user/lib -I kernel/src -MMD -MP \
     -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"'
-ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o
+ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o \
+             $(UOBJ)/lib/gfx.o $(UOBJ)/lib/wmclient.o $(UOBJ)/lib/font.o $(UOBJ)/lib/himgload.o
 
 $(UOBJ)/lib/%.S.o: user/lib/%.S
 	@mkdir -p $(@D)
@@ -126,6 +128,10 @@ $(UOBJ)/lib/%.o: user/lib/%.c
 $(UOBJ)/lib/%.o: kernel/src/lib/%.c
 	@mkdir -p $(@D)
 	$(CC) $(UCFLAGS) -c $< -o $@
+# The public-domain 8x8 font, shared with the kernel console.
+$(UOBJ)/lib/font.o: kernel/src/console/font.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -I third_party/font8x8 -c $< -o $@
 $(UOBJ)/apps/%.o: user/apps/%.c
 	@mkdir -p $(@D)
 	$(CC) $(UCFLAGS) -c $< -o $@
@@ -142,14 +148,27 @@ MKFAT32 := $(HOSTBIN)/mkfat32.exe
 $(HOSTBIN)/%.exe: tools/host/%.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror $< -o $@
+# mkimage includes stb_image (third party, host only): no -Werror on it.
+MKIMAGE := $(HOSTBIN)/mkimage.exe
+$(MKIMAGE): tools/host/mkimage.c third_party/stb/stb_image.h user/include/hydrogen/himg.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-sign-compare \
+	    -I third_party/stb -I user/include $< -o $@
+
+# ---- Image assets (royalty-free, see docs/THIRD_PARTY.md) ------------------
+ASSETS := $(BUILD)/assets
+$(ASSETS)/terre.himg: assets/images/terre-apollo17.jpg $(MKIMAGE)
+	@mkdir -p $(@D)
+	$(MKIMAGE) $< $@ 500 500
 
 # ---- Initramfs: programs in /bin, files of user/rootfs ---------------------
 INITRAMFS := $(BUILD)/initramfs.tar
 ROOTFS_FILES := $(sort $(shell find user/rootfs -type f))
-$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES)
+$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES) $(ASSETS)/terre.himg
 	$(MKINITRAMFS) $@ $(SOURCE_DATE_EPOCH) dir:bin \
 	    $(foreach a,$(sort $(USER_APPS)),file:bin/$(a)=$(UOBJ)/$(a).elf) \
-	    dir:data dir:etc \
+	    dir:data dir:etc dir:usr dir:usr/share dir:usr/share/images \
+	    file:usr/share/images/terre.himg=$(ASSETS)/terre.himg \
 	    $(foreach f,$(ROOTFS_FILES),file:$(patsubst user/rootfs/%,%,$(f))=$(f))
 
 # ---- Test disk: a fresh FAT32 image for /data -----------------------------
@@ -211,10 +230,17 @@ $(HOST_FS_TEST): tests/host/test_fs.c kernel/src/fs/fat32.c kernel/src/fs/path.c
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I tests/host/shim -I kernel/src \
 	    -I user/include $(filter %.c,$^) -o $@
 
+HOST_GFX_TEST := $(BUILD)/host/test_gfx.exe
+$(HOST_GFX_TEST): tests/host/test_gfx.c user/lib/gfx.c kernel/src/console/font.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src -I user/lib \
+	    -I third_party/font8x8 $^ -o $@
+
 # FAT32 driver against a mkfat32 image and an independent mkfs.fat image,
 # then fsck.fat (dosfstools) checks both images the driver wrote to.
-test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(HOST_FS_TEST) $(USER_ELFS) $(MKFAT32) $(INITRAMFS)
+test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(HOST_FS_TEST) $(HOST_GFX_TEST) $(USER_ELFS) $(MKFAT32) $(INITRAMFS)
 	$(HOST_TEST)
+	$(HOST_GFX_TEST)
 	$(HOST_ELF_TEST) $(USER_ELFS)
 	@rm -f $(HOSTBIN)/fat-own.img $(HOSTBIN)/fat-ref.img
 	$(MKFAT32) $(HOSTBIN)/fat-own.img 40
@@ -232,6 +258,9 @@ test-fs: $(ISO) $(MKFAT32)
 test-shell: $(ISO) $(MKFAT32)
 	tools/test-shell.sh $(ISO) $(MKFAT32) $(BUILD)/shell
 
+test-gui: $(ISO) $(MKFAT32)
+	tools/test-gui.sh $(ISO) $(MKFAT32) $(BUILD)/gui
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -239,7 +268,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-shell test-gdb test-negative test-repro
+      test-fs test-shell test-gui test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:
