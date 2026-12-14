@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.6.0-h6
+HYDROGEN_VERSION := 0.7.0-h7
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -83,7 +83,15 @@ kernel: $(KERNEL)
 iso: $(ISO)
 limine: $(LIMINE_STAMP)
 
-$(KOBJ)/%.o: kernel/src/%.c
+# Rebuild what embeds the version when it changes.
+VERSION_STAMP := $(BUILD)/version.stamp
+$(VERSION_STAMP): FORCE
+	@mkdir -p $(@D)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(HYDROGEN_VERSION)" ] || echo "$(HYDROGEN_VERSION)" > $@
+FORCE:
+.PHONY: FORCE
+
+$(KOBJ)/%.o: kernel/src/%.c $(VERSION_STAMP)
 	@mkdir -p $(@D)
 	$(CC) $(KCFLAGS) -c $< -o $@
 
@@ -103,7 +111,7 @@ $(LIMINE_STAMP):
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
 USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
-             gui clock term paint viewer
+             gui clock term paint viewer hy
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -113,7 +121,7 @@ UCFLAGS := \
     -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
     -O2 -g -ffile-prefix-map=$(CURDIR)=. \
     -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
-    -I user/include -I user/lib -I kernel/src -MMD -MP \
+    -I user/include -I user/lib -I kernel/src -I lang -MMD -MP \
     -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"'
 ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o \
              $(UOBJ)/lib/gfx.o $(UOBJ)/lib/wmclient.o $(UOBJ)/lib/font.o $(UOBJ)/lib/himgload.o
@@ -132,7 +140,14 @@ $(UOBJ)/lib/%.o: kernel/src/lib/%.c
 $(UOBJ)/lib/font.o: kernel/src/console/font.c
 	@mkdir -p $(@D)
 	$(CC) $(UCFLAGS) -I third_party/font8x8 -c $< -o $@
-$(UOBJ)/apps/%.o: user/apps/%.c
+# The Hydrogen language (ADR 0012), linked into /bin/hy only.
+$(UOBJ)/lang/hl.o: lang/hl.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -c $< -o $@
+$(UOBJ)/hy.elf: $(UOBJ)/apps/hy.o $(UOBJ)/lang/hl.o $(ULIB_OBJS) user/link.ld
+	$(LD) -m elf_x86_64 -nostdlib -static --no-dynamic-linker --build-id=none \
+	    -z max-page-size=0x1000 -T user/link.ld $(ULIB_OBJS) $(UOBJ)/lang/hl.o $< -o $@
+$(UOBJ)/apps/%.o: user/apps/%.c $(VERSION_STAMP)
 	@mkdir -p $(@D)
 	$(CC) $(UCFLAGS) -c $< -o $@
 $(UOBJ)/%.elf: $(UOBJ)/apps/%.o $(ULIB_OBJS) user/link.ld
@@ -167,7 +182,7 @@ ROOTFS_FILES := $(sort $(shell find user/rootfs -type f))
 $(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES) $(ASSETS)/terre.himg
 	$(MKINITRAMFS) $@ $(SOURCE_DATE_EPOCH) dir:bin \
 	    $(foreach a,$(sort $(USER_APPS)),file:bin/$(a)=$(UOBJ)/$(a).elf) \
-	    dir:data dir:etc dir:usr dir:usr/share dir:usr/share/images \
+	    dir:data dir:etc dir:usr dir:usr/share dir:usr/share/images dir:usr/share/exemples \
 	    file:usr/share/images/terre.himg=$(ASSETS)/terre.himg \
 	    $(foreach f,$(ROOTFS_FILES),file:$(patsubst user/rootfs/%,%,$(f))=$(f))
 
@@ -236,11 +251,17 @@ $(HOST_GFX_TEST): tests/host/test_gfx.c user/lib/gfx.c kernel/src/console/font.c
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src -I user/lib \
 	    -I third_party/font8x8 $^ -o $@
 
+HOST_LANG_TEST := $(BUILD)/host/test_lang.exe
+$(HOST_LANG_TEST): tests/host/test_lang.c lang/hl.c lang/hl.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I lang $(filter %.c,$^) -o $@
+
 # FAT32 driver against a mkfat32 image and an independent mkfs.fat image,
 # then fsck.fat (dosfstools) checks both images the driver wrote to.
-test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(HOST_FS_TEST) $(HOST_GFX_TEST) $(USER_ELFS) $(MKFAT32) $(INITRAMFS)
+test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(HOST_FS_TEST) $(HOST_GFX_TEST) $(HOST_LANG_TEST) $(USER_ELFS) $(MKFAT32) $(INITRAMFS)
 	$(HOST_TEST)
 	$(HOST_GFX_TEST)
+	$(HOST_LANG_TEST) user/rootfs/usr/share/exemples tests/lang
 	$(HOST_ELF_TEST) $(USER_ELFS)
 	@rm -f $(HOSTBIN)/fat-own.img $(HOSTBIN)/fat-ref.img
 	$(MKFAT32) $(HOSTBIN)/fat-own.img 40
@@ -261,6 +282,9 @@ test-shell: $(ISO) $(MKFAT32)
 test-gui: $(ISO) $(MKFAT32)
 	tools/test-gui.sh $(ISO) $(MKFAT32) $(BUILD)/gui
 
+test-lang: $(ISO) $(MKFAT32)
+	tools/test-lang.sh $(ISO) $(MKFAT32) $(BUILD)/lang
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -268,7 +292,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-shell test-gui test-gdb test-negative test-repro
+      test-fs test-shell test-gui test-lang test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:

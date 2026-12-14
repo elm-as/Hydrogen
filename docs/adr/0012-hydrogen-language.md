@@ -1,6 +1,6 @@
 # ADR 0012: The Hydrogen Language, first version
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-14)
 - **Date:** 2026-12-14
 
 ## Context
@@ -56,3 +56,12 @@ fin
 ## Consequences
 - An interpreter first means a working language soon, on every machine Hydrogen runs on; speed comes later with native code.
 - No floating point and no dynamic arrays at first; both are planned additions, not removals.
+
+## Implementation notes (H7, 2026-12-14)
+- Done: the language as described, `lang/hl.c` (lexer, single-pass compiler with type checks, HVM), `/bin/hy`, seven examples in `/usr/share/exemples`, the guide in `docs/langage/README.md`.
+- Changes from the text above:
+  - No `hyc` and no `.hvm` files yet: the bytecode holds pointers to its string constants, so it is not a file format. `hy` compiles in memory and runs.
+  - Strings are not reference counted: each run has a bump arena (32 MiB at most, then "memoire epuisee"). Enough for short programs; a collector comes with longer-running programs.
+  - Array indexes run from 1 to n. Functions see only their parameters and their own variables (no global variables), and must be written before they are used.
+  - `et` and `ou` evaluate both sides.
+  - Messages have no accents (the console font is ASCII only), e.g. `division par zero`.

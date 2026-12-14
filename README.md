@@ -60,6 +60,34 @@ Les applications :
 
 ![La Terre vue par Apollo 17 dans le visualiseur](docs/images/terre.png)
 
+### Son propre langage, en français
+
+Hydrogen a son langage de programmation, qui se lit comme l'algorithmique du lycée. On écrit `début`, `si ... alors`, `pour i de 1 à 10 faire`, et la commande `hy` l'exécute directement dans l'OS.
+
+```
+algorithme Factorielle
+
+fonction fact(n : entier) : entier
+début
+    si n <= 1 alors
+        retourner 1
+    fin si
+    retourner n * fact(n - 1)
+fin
+
+variables
+    i : entier
+début
+    pour i de 1 à 10 faire
+        écrire(i, "! = ", fact(i))
+    fin pour
+fin
+```
+
+![Le langage Hydrogen dans le shell](docs/images/langage.png)
+
+Le guide complet est dans [`docs/langage/`](docs/langage/README.md).
+
 ## Sous le capot
 
 | Partie | Ce qu'il y a |
@@ -72,6 +100,7 @@ Les applications :
 | Matériel | PCI, disque VirtIO, clavier et souris PS/2 |
 | Communication | mémoire partagée, canaux de messages, services nommés, `poll` |
 | Graphisme | `libgfx` (rendu logiciel, transparence), compositeur en espace utilisateur qui ne redessine que ce qui change |
+| Langage | compilateur en une passe vers un bytecode (HVM) et son interpréteur, mêmes sources sur le PC et dans Hydrogen |
 
 Les choix importants sont expliqués dans [`docs/adr/`](docs/adr/), un fichier par décision.
 
@@ -106,7 +135,7 @@ Le détail de chaque test et les résultats sont dans [`docs/TESTING.md`](docs/T
 | H4 | Disque, fichiers, FAT32 | ✅ |
 | H5 | `init`, shell, clavier AZERTY | ✅ |
 | H6 | Graphisme, fenêtres, souris | ✅ |
-| H7 | **Le langage Hydrogen**, en français façon algorithme | 🔜 |
+| H7 | **Le langage Hydrogen**, en français façon algorithme | ✅ |
 | H8 | Faire tourner DOOM (portage de DoomGeneric, données Freedoom) | |
 | H9 | Maturité : son, réseau, multicœur, compilateur qui se compile lui-même | |
 
@@ -116,7 +145,8 @@ Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : déma
 
 ```
 kernel/    le noyau (C17 + assembleur x86-64)
-user/      les programmes : init, sh, gui, term, paint, viewer...
+lang/      le langage Hydrogen : compilateur et machine virtuelle
+user/      les programmes : init, sh, gui, term, paint, viewer, hy...
 tools/     scripts de build et de test, outils pour le PC hôte
 tests/     tests unitaires exécutés sur le PC hôte
 assets/    images d'origine (licences dans docs/THIRD_PARTY.md)
