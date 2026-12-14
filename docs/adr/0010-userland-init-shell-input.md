@@ -35,7 +35,7 @@ H5 asks that Hydrogen boot into its own user space and launch independent progra
 - No pipes or redirection in H5.
 
 ## Acceptance (H5)
-- Boot reaches the `hydrogen$` prompt with no other program started by the kernel.
+- The kernel starts only `/bin/init`. init runs the `/etc/boot.list` programs (H3 and H4 tests still pass), then the boot reaches the `hydrogen$` prompt.
 - Typed over the serial port, `ls /bin`, `cat /etc/motd`, `mkdir /data/x`, `write /data/x/f hello`, `cat /data/x/f`, `rm /data/x/f` and `rm /data/x` all produce the expected output.
 - An unknown command prints `sh: not found`, and a program that faults is reported by the shell while the shell keeps running.
 - `wait` returns the right status. ECHILD is tested. Zombies and orphans are reaped, and there is no frame or heap leak after 50 spawn/exit cycles.
