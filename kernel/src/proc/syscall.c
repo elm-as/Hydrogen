@@ -494,11 +494,12 @@ static int64_t sys_spawn(uint64_t upath, uint64_t uargv, uint64_t ufdmap)
     kfree(text);
     if (r > 0) {
         /* The child is not running yet (interrupts are off): give it the
-         * mapped descriptors as its 0, 1 and 2. */
+         * mapped descriptors as its 0, 1 and 2, or else the parent's own
+         * 0, 1 and 2 (none means the console). */
         struct process *child = process_find(r);
         for (int i = 0; i < 3; i++) {
-            if (fdmap[i] != -1) {
-                struct file *f = fd_any((uint64_t)(int64_t)fdmap[i]);
+            struct file *f = fdmap[i] != -1 ? fd_any((uint64_t)(int64_t)fdmap[i]) : fd_any((uint64_t)i);
+            if (f != NULL) {
                 f->refs++;
                 child->files[i] = f;
             }
@@ -640,7 +641,7 @@ static int64_t sys_chan_create(uint64_t ufds)
     return 0;
 }
 
-static int64_t sys_chan_send(uint64_t fd, uint64_t umsg)
+static int64_t sys_chan_send(uint64_t fd, uint64_t umsg, uint64_t flags)
 {
     struct chan_end *e = fd_chan(fd);
     if (e == NULL) {
@@ -670,6 +671,10 @@ static int64_t sys_chan_send(uint64_t fd, uint64_t umsg)
         carried->refs--;
     }
     if (r == -HY_EAGAIN) {
+        if (flags & HY_NONBLOCK) {
+            e->peer->writer = NULL;
+            return -HY_EAGAIN;
+        }
         return RESTART_CALL;
     }
     return r;
@@ -951,7 +956,7 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
         ret = sys_chan_create(a0);
         break;
     case HY_SYS_CHAN_SEND:
-        ret = sys_chan_send(a0, a1);
+        ret = sys_chan_send(a0, a1, a2);
         break;
     case HY_SYS_CHAN_RECV:
         ret = sys_chan_recv(a0, a1, a2);

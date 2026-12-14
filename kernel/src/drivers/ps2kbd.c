@@ -90,11 +90,11 @@ static const char us_shift[0x58] = {
 static const char *plain = fr_plain;
 static const char *shifted = fr_shift;
 static const char *altgr = fr_altgr;
-static bool shift_l, shift_r, ctrl, alt_gr, prefix_e0;
+static bool shift_l, shift_r, ctrl, alt, alt_gr, prefix_e0;
 
 static uint32_t modifiers(void)
 {
-    return ((shift_l || shift_r) ? HY_MOD_SHIFT : 0) | (ctrl ? HY_MOD_CTRL : 0) |
+    return ((shift_l || shift_r) ? HY_MOD_SHIFT : 0) | (ctrl ? HY_MOD_CTRL : 0) | (alt ? HY_MOD_ALT : 0) |
            (alt_gr ? HY_MOD_ALTGR : 0);
 }
 
@@ -131,6 +131,8 @@ static struct interrupt_frame *on_key(struct interrupt_frame *f)
             ctrl = !release;
         } else if (code == SC_ALT && e0) {
             alt_gr = !release;
+        } else if (code == SC_ALT) {
+            alt = !release;
         }
 
         if (input_owner() != 0) {

@@ -48,6 +48,21 @@ long hy_unlink(const char *path);
 long hy_spawn(const char *path, const char *const *argv);
 long hy_wait(long pid, int *status);
 long hy_getppid(void);
+/* fds: the child's 0, 1, 2 (-1 keeps the caller's own). */
+long hy_spawn_fds(const char *path, const char *const *argv, const int32_t fds[3]);
+
+/* H6: graphics, IPC and input (ADR 0011). */
+long hy_fb_acquire(struct hy_fb_info *info);
+long hy_shm_create(size_t pages);
+void *hy_shm_map(int fd); /* NULL on error */
+long hy_chan_create(int32_t fds[2]);
+long hy_chan_send(int fd, const void *data, uint32_t len, int pass_fd, int flags);
+long hy_chan_recv(int fd, struct hy_msg *msg, int flags);
+long hy_input_read(struct hy_input_event *ev, size_t max);
+long hy_poll(struct hy_pollfd *fds, size_t count, long timeout_ms);
+long hy_service_register(const char *name, int fd);
+long hy_service_connect(const char *name);
+uint64_t hy_uptime_ms(void);
 
 /* Small helpers. */
 int hy_streq(const char *a, const char *b);

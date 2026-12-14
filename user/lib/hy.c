@@ -93,3 +93,65 @@ void hy_printf(const char *fmt, ...)
         hy_write(1, o.buf, o.len);
     }
 }
+
+long hy_spawn_fds(const char *path, const char *const *argv, const int32_t fds[3])
+{
+    return hy_syscall3(HY_SYS_SPAWN, (long)path, (long)argv, (long)fds);
+}
+
+long hy_fb_acquire(struct hy_fb_info *info)
+{
+    return hy_syscall1(HY_SYS_FB_ACQUIRE, (long)info);
+}
+
+long hy_shm_create(size_t pages)
+{
+    return hy_syscall1(HY_SYS_SHM_CREATE, (long)pages);
+}
+
+void *hy_shm_map(int fd)
+{
+    long r = hy_syscall1(HY_SYS_SHM_MAP, fd);
+    return r < 0 ? NULL : (void *)r;
+}
+
+long hy_chan_create(int32_t fds[2])
+{
+    return hy_syscall1(HY_SYS_CHAN_CREATE, (long)fds);
+}
+
+long hy_chan_send(int fd, const void *data, uint32_t len, int pass_fd, int flags)
+{
+    struct hy_msg m = { .data = (void *)(uintptr_t)data, .len = len, .fd = pass_fd };
+    return hy_syscall3(HY_SYS_CHAN_SEND, fd, (long)&m, flags);
+}
+
+long hy_chan_recv(int fd, struct hy_msg *msg, int flags)
+{
+    return hy_syscall3(HY_SYS_CHAN_RECV, fd, (long)msg, flags);
+}
+
+long hy_input_read(struct hy_input_event *ev, size_t max)
+{
+    return hy_syscall3(HY_SYS_INPUT_READ, (long)ev, (long)max, 0);
+}
+
+long hy_poll(struct hy_pollfd *fds, size_t count, long timeout_ms)
+{
+    return hy_syscall3(HY_SYS_POLL, (long)fds, (long)count, timeout_ms);
+}
+
+long hy_service_register(const char *name, int fd)
+{
+    return hy_syscall3(HY_SYS_SERVICE_REGISTER, (long)name, fd, 0);
+}
+
+long hy_service_connect(const char *name)
+{
+    return hy_syscall1(HY_SYS_SERVICE_CONNECT, (long)name);
+}
+
+uint64_t hy_uptime_ms(void)
+{
+    return (uint64_t)hy_syscall0(HY_SYS_UPTIME_MS);
+}

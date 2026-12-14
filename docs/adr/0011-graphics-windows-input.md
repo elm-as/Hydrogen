@@ -62,3 +62,13 @@ H6 asks that a user interact with several native windows using the keyboard and 
 - IPC and shared memory arrive with H6. They will serve other services later (network, audio).
 - Software rendering at 1280x800 is fine under QEMU and on dual-core era CPUs if only damaged rectangles are redrawn. GPU acceleration is out of scope.
 - `.himg` keeps decoders out of Hydrogen for now. A native PNG decoder can come later as a library.
+
+## Implementation notes (H6, 2026-12-14)
+- Done: every call of the table; the PS/2 mouse and the event queue; Left Alt as `HY_MOD_ALT`; `libgfx` (fills, blending, rounded rectangles, lines, discs, rings, gradients, blits, 8x8 text); the compositor `/bin/gui` with wallpaper, windows (title bar, close button, focus and raise on click, drag to move), cursor, bar with launcher and clock, and a startup animation; the apps `term` and `clock`.
+- Changes from the text above:
+  - `spawn` takes the fd map as its third argument. A `-1` entry, or no map, gives the child the caller's own fd (inherited), so programs started from the terminal window print there.
+  - `chan_send` takes `HY_NONBLOCK` too: the compositor drops events for a client whose queue is full instead of blocking.
+  - read() and write() also work on a channel (one message per call), which is how `sh` runs inside `term`.
+  - `sh` exits when its input reaches end of file.
+  - The startup animation and the wallpaper are drawn by code. No third-party image is used yet, so `mkimage`, `.himg` and `stb_image` are not added.
+- Not done yet (follow-up issues): `viewer` and `paint`, image assets, an unmap call (a closed window's surface stays mapped in the compositor until it exits, then everything is freed; the leak check confirms it), damage rectangles (the compositor redraws the whole screen on each change), the wheel.
