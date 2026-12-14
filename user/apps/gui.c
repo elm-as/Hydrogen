@@ -162,9 +162,9 @@ static void draw_wallpaper(void)
     gfx_text(&wall, tx + 4, ty + 58, "systeme d'exploitation independant", 0xB0B0C0D0u, 2);
 }
 
-static const char *const bar_buttons[] = { "Terminal", "Horloge", "Dessin", "Images", "Quitter" };
-static const char *const bar_programs[] = { "/bin/term", "/bin/clock", "/bin/paint", "/bin/viewer", NULL };
-#define NBUTTONS 5
+static const char *const bar_buttons[] = { "Terminal", "Horloge", "Dessin", "Images", "Editeur", "Quitter" };
+static const char *const bar_programs[] = { "/bin/term", "/bin/clock", "/bin/paint", "/bin/viewer", "/bin/edit", NULL };
+#define NBUTTONS 6
 
 static int button_x(int i)
 {

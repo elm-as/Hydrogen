@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-edit test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -111,7 +111,7 @@ $(LIMINE_STAMP):
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
 USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
-             gui clock term paint viewer hy
+             gui clock term paint viewer hy edit
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -285,6 +285,9 @@ test-gui: $(ISO) $(MKFAT32)
 test-lang: $(ISO) $(MKFAT32)
 	tools/test-lang.sh $(ISO) $(MKFAT32) $(BUILD)/lang
 
+test-edit: $(ISO) $(MKFAT32)
+	tools/test-edit.sh $(ISO) $(MKFAT32) $(BUILD)/edit
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -292,7 +295,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-shell test-gui test-lang test-gdb test-negative test-repro
+      test-fs test-shell test-gui test-lang test-edit test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:
