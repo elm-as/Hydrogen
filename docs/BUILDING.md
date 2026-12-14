@@ -8,7 +8,7 @@
 3. In an MSYS2 shell, install the toolchain:
    ```sh
    pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld \
-       mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-gdb xorriso make
+       mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-gdb xorriso make dosfstools
    ```
 4. Build from **cmd or PowerShell with `hmake.cmd`** (for example `.\hmake test`), or from an **MSYS2 UCRT64** shell with `make`. Other install locations can be given with `HYDROGEN_MSYS2_ROOT` and `HYDROGEN_QEMU_DIR`.
 

@@ -13,7 +13,7 @@ These items are intentionally not silently fixed by the initial specification.
 9. **Graphics API:** define pixel formats, surface ownership and event delivery.
 10. **Language design:** approve syntax, types, memory model, modules and error handling before stabilizing the compiler.
 11. **LLVM licensing/version:** record the chosen distribution and its implications.
-12. **Filesystem:** choose the first writable filesystem after initramfs.
+12. **Filesystem:** resolved by ADR 0009 (FAT32, read/write, behind a VFS).
 13. **Audio:** select an emulated QEMU device only when audio work begins.
 14. **Project license:** choose a license after reviewing all third-party components.
 

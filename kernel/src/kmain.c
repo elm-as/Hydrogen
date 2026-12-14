@@ -27,6 +27,11 @@
 #include "mm/vmm.h"
 #include "panic.h"
 #include "proc/proc.h"
+#include "drivers/pci.h"
+#include "drivers/virtio_blk.h"
+#include "fs/fat32.h"
+#include "fs/tar.h"
+#include "fs/vfs.h"
 
 #define KERNEL_STACK_PAGES 16 /* 64 KiB */
 
@@ -244,23 +249,105 @@ static void program_name(const char *path, char *out, size_t size)
 
 /* Start every boot module as a user process, then wait for all of them,
  * free what they used and check that nothing leaked. */
+/* The initramfs at "/" (ADR 0009) and, when a VirtIO disk holds a FAT32
+ * volume, that volume at "/data". */
+static void mount_filesystems(void)
+{
+    struct filesystem *fs;
+    bool root = false;
+    for (size_t i = 0; i < boot.module_count; i++) {
+        size_t n = strlen(boot.modules[i].path);
+        if (n >= 13 && memcmp(boot.modules[i].path + n - 13, "initramfs.tar", 13) == 0) {
+            const char *why = tarfs_create(boot.modules[i].data, boot.modules[i].size, &fs);
+            if (why != NULL) {
+                kprintf("[vfs] initramfs rejected: %s\n", why);
+                break;
+            }
+            vfs_mount("/", fs);
+            kprintf("[vfs] / : initramfs, %llu KiB\n",
+                    (unsigned long long)(boot.modules[i].size >> 10));
+            root = true;
+            break;
+        }
+    }
+    if (!root) {
+        panic("no usable initramfs module");
+    }
+
+    pci_init();
+    struct blockdev *disk = virtio_blk_init();
+    if (disk == NULL) {
+        kprintf("[vfs] no disk, /data not mounted\n");
+        return;
+    }
+    const char *why = fat32_mount(disk, &fs);
+    if (why != NULL) {
+        kprintf("[vfs] %s not mounted: %s\n", disk->name, why);
+        return;
+    }
+    vfs_mount("/data", fs);
+    kprintf("[vfs] /data : FAT32 on %s, %u-byte clusters\n", disk->name, fat32_cluster_bytes(fs));
+}
+
+/* Read a whole file into a heap buffer (NUL-terminated). */
+static char *load_file(const char *path, size_t *size)
+{
+    struct vnode *v;
+    if (vfs_lookup(path, &v) != 0) {
+        return NULL;
+    }
+    char *buf = v->type == HY_TYPE_FILE ? kmalloc(v->size + 1) : NULL;
+    if (buf != NULL) {
+        int64_t r = v->fs->ops->read(v, 0, buf, v->size);
+        if (r != (int64_t)v->size) {
+            kfree(buf);
+            buf = NULL;
+        } else {
+            buf[v->size] = '\0';
+            *size = v->size;
+        }
+    }
+    vnode_put(v);
+    return buf;
+}
+
+/* Start the programs listed in /etc/boot.list, one absolute path per line,
+ * then wait for all of them, free what they used and check for leaks. */
 static void run_user_programs(void)
 {
     size_t frames_before = pmm_free_frames();
     size_t heap_before = heap_used_bytes();
     size_t started = 0;
 
-    for (size_t i = 0; i < boot.module_count; i++) {
-        char name[PROC_NAME_MAX];
-        const char *why = NULL;
-        program_name(boot.modules[i].path, name, sizeof name);
-        int pid = process_spawn(name, boot.modules[i].data, boot.modules[i].size, &why);
-        if (pid < 0) {
-            kprintf("[proc] cannot start %s: %s\n", boot.modules[i].path, why);
-            continue;
-        }
-        started++;
+    size_t list_size;
+    char *list = load_file("/etc/boot.list", &list_size);
+    if (list == NULL) {
+        kprintf("[proc] no /etc/boot.list, nothing to start\n");
     }
+    for (char *line = list; line != NULL && *line != '\0';) {
+        char *end = line;
+        while (*end != '\0' && *end != '\n') {
+            end++;
+        }
+        bool last = *end == '\0';
+        *end = '\0';
+        if (line[0] == '/') {
+            size_t size;
+            char *image = load_file(line, &size);
+            char name[PROC_NAME_MAX];
+            const char *why = "file not found";
+            program_name(line, name, sizeof name);
+            int pid = image != NULL ? process_spawn(name, image, size, &why) : -1;
+            kfree(image);
+            if (pid < 0) {
+                kprintf("[proc] cannot start %s: %s\n", line, why);
+            } else {
+                started++;
+            }
+        }
+        line = last ? end : end + 1;
+    }
+    kfree(list);
 
     while (process_count() > 0) {
         process_reap();
@@ -290,6 +377,7 @@ static void kmain_on_kernel_stack(void)
     percpu_init();
     syscall_init();
     sched_init(kernel_stack_top);
+    mount_filesystems();
     run_user_programs();
 
     kputs("[boot] HYDROGEN_BOOT_OK\n");

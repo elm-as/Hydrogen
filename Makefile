@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.3.0-h3
+HYDROGEN_VERSION := 0.4.0-h4
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -73,8 +73,8 @@ KASM := $(sort $(shell find kernel/src -name '*.S'))
 KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
-.PHONY: all kernel user iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-gdb \
+.PHONY: all kernel user disk iso run run-headless debug limine toolchain \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -102,7 +102,7 @@ $(LIMINE_STAMP):
 # ---- User programs (ADR 0008): static ELF64, project-owned runtime -------
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
-USER_APPS := ping pong spin isolate badptr
+USER_APPS := ping pong spin isolate badptr fstest
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -134,8 +134,32 @@ $(UOBJ)/%.elf: $(UOBJ)/apps/%.o $(ULIB_OBJS) user/link.ld
 
 user: $(USER_ELFS)
 
-$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh $(USER_ELFS)
-	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@ $(USER_ELFS)
+# ---- Host tools (ADR 0009) -----------------------------------------------
+HOSTBIN := $(BUILD)/host
+MKINITRAMFS := $(HOSTBIN)/mkinitramfs.exe
+MKFAT32 := $(HOSTBIN)/mkfat32.exe
+$(HOSTBIN)/%.exe: tools/host/%.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror $< -o $@
+
+# ---- Initramfs: programs in /bin, files of user/rootfs ---------------------
+INITRAMFS := $(BUILD)/initramfs.tar
+ROOTFS_FILES := $(sort $(shell find user/rootfs -type f))
+$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES)
+	$(MKINITRAMFS) $@ $(SOURCE_DATE_EPOCH) dir:bin \
+	    $(foreach a,$(sort $(USER_APPS)),file:bin/$(a)=$(UOBJ)/$(a).elf) \
+	    dir:data dir:etc \
+	    $(foreach f,$(ROOTFS_FILES),file:$(patsubst user/rootfs/%,%,$(f))=$(f))
+
+# ---- Test disk: a fresh FAT32 image for /data -----------------------------
+DISK := $(BUILD)/disk.img
+$(DISK): $(MKFAT32)
+	$(MKFAT32) $@ 64
+disk: $(MKFAT32)
+	$(MKFAT32) $(DISK) 64
+
+$(ISO): $(KERNEL) boot/limine.conf $(LIMINE_STAMP) tools/make-iso.sh $(INITRAMFS)
+	tools/make-iso.sh $(KERNEL) boot/limine.conf $(LIMINE_DIR) $@ $(INITRAMFS)
 	@echo "iso: $@ ($$(sha256sum $@ | cut -c1-16)...)"
 
 run: $(ISO)
@@ -179,21 +203,39 @@ $(HOST_ELF_TEST): tests/host/test_elf.c kernel/src/lib/elf.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I kernel/src $^ -o $@
 
-test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(USER_ELFS)
+HOST_FS_TEST := $(BUILD)/host/test_fs.exe
+$(HOST_FS_TEST): tests/host/test_fs.c kernel/src/fs/fat32.c kernel/src/fs/path.c \
+                 kernel/src/fs/tar.c kernel/src/fs/vfs.c $(wildcard tests/host/shim/*/*.h)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror -I tests/host/shim -I kernel/src \
+	    -I user/include $(filter %.c,$^) -o $@
+
+# FAT32 driver against a mkfat32 image and an independent mkfs.fat image,
+# then fsck.fat (dosfstools) checks both images the driver wrote to.
+test-host: $(HOST_TEST) $(HOST_ELF_TEST) $(HOST_FS_TEST) $(USER_ELFS) $(MKFAT32) $(INITRAMFS)
 	$(HOST_TEST)
 	$(HOST_ELF_TEST) $(USER_ELFS)
+	@rm -f $(HOSTBIN)/fat-own.img $(HOSTBIN)/fat-ref.img
+	$(MKFAT32) $(HOSTBIN)/fat-own.img 40
+	mkfs.fat -F 32 -s 1 -S 512 -n REFERENCE -i 12345678 -C $(HOSTBIN)/fat-ref.img 40960 >/dev/null
+	$(HOST_FS_TEST) $(HOSTBIN)/fat-own.img $(HOSTBIN)/fat-ref.img $(INITRAMFS)
+	tools/fsck-image.sh $(HOSTBIN)/fat-own.img
+	tools/fsck-image.sh $(HOSTBIN)/fat-ref.img
 
 test-user: $(ISO)
 	tools/test-user.sh $(ISO)
 
+test-fs: $(ISO) $(MKFAT32)
+	tools/test-fs.sh $(ISO) $(MKFAT32) $(BUILD)/fs
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
-test-panic: $(KERNEL) $(LIMINE_STAMP) $(USER_ELFS)
-	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(USER_ELFS)
+test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
+	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-gdb test-negative test-repro
+      test-fs test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:
