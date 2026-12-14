@@ -13,6 +13,9 @@ void kfree(void *ptr);
 
 /* Bytes currently handed out (for leak checks in tests). */
 size_t heap_used_bytes(void);
+/* Frames the heap took to grow, its page tables included, used or not
+ * (it never gives them back). */
+size_t heap_pages(void);
 /* Walk every block and check headers; panics on corruption. */
 void heap_check(void);
 

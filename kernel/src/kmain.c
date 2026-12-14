@@ -344,7 +344,10 @@ static void start_init(void)
 /* The boot thread frees exited processes. Each time only init is left, it
  * compares memory use with the first such moment (before init started
  * anything): any difference is a leak. The first comparison marks the end
- * of the boot programs and prints HYDROGEN_BOOT_OK. */
+ * of the boot programs and prints HYDROGEN_BOOT_OK. Pages the kernel heap
+ * took to grow count as free frames: the heap keeps them for reuse (for
+ * example after spawning a big program, whose ELF image it buffers), and a
+ * real heap leak shows in the heap byte count. */
 static void __attribute__((noreturn)) reaper_loop(void)
 {
     bool was_idle = false, have_baseline = false, boot_ok = false;
@@ -355,7 +358,7 @@ static void __attribute__((noreturn)) reaper_loop(void)
         bool idle = process_count() == 1;
         cpu_restore_flags(flags);
         if (idle && !was_idle) {
-            size_t frames = pmm_free_frames();
+            size_t frames = pmm_free_frames() + heap_pages();
             size_t heap = heap_used_bytes();
             if (!have_baseline) {
                 base_frames = frames;

@@ -41,3 +41,11 @@ H8 asks that a user launch DOOM, go through the menus, play a level and exit cle
 - Floating point becomes available to all user programs (and later to `reel` in the Hydrogen language).
 - The ISO grows by about 30 MiB because of the WAD.
 - License: the owner chose the GPL for Hydrogen. The repository is under GPL-3.0-or-later (`LICENSE`). DoomGeneric is "GPL version 2 or any later version", so `/bin/doom` is distributed under GPL-3.0-or-later as a whole.
+
+## Implementation notes (2026-12-14)
+- FPU: `fpu_init()` at boot, 512-byte FXSAVE area per user thread, eager `fxsave64`/`fxrstor64` in `sched_switch`. User programs are built with SSE; `crt0` aligns the stack to 16 bytes. `fputest` (two processes, two rounding modes, exact sums computed on the host) runs at boot and `test-user` checks it.
+- hylibc: `user/libc/` (string, ctype, stdio with its own formatter and `sscanf`, stdlib, a small POSIX subset, math, malloc). One addition to the plan: a per-process current directory in the library (`chdir`, `getcwd`, relative paths turned absolute before reaching the kernel), because DoomGeneric hard-codes `.` for its settings. `/bin/doom` does `chdir("/data")`, so its save directory is made on the disk. (DoomGeneric itself does not write its settings file: that code is disabled upstream.)
+- hylibc tests: run inside Hydrogen instead of on the host (`/bin/libctest` at boot, checked by `test-user`). On the host, functions named `malloc` or `printf` would clash with the host C library; running in Hydrogen tests the real code path too.
+- DoomGeneric is compiled unmodified with `-w` (third-party warnings are not ours to fix); the platform layer is compiled with `-Wall -Wextra -Werror`.
+- Leak check: the kernel buffers a program's ELF image on its heap during `spawn`, and the heap keeps the pages it grew by. After the first DOOM start this showed up as 463 "leaked" frames although the heap byte count was 0. The boot thread now counts the frames the heap took to grow (page tables included) as free: they are reused, and a real heap leak still shows in the heap byte count.
+- `test-doom` (9 checks): DOOM button, Freedoom title screen, Enter x4 starts a game (the picture changes), arrows move the player, Escape, Up, Enter, `y` quits with status 0, the window is gone, `/data/.savegame/` made, no leak, no panic.

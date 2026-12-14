@@ -16,7 +16,7 @@ SHELL := bash
 .DEFAULT_GOAL := iso
 MAKEFLAGS += --no-builtin-rules
 
-HYDROGEN_VERSION := 0.7.0-h7
+HYDROGEN_VERSION := 0.8.0-h8
 
 # Put the pinned host tools on PATH (MSYS2 UCRT64 and QEMU on Windows).
 HYDROGEN_PATH := $(shell . tools/env.sh && printf '%s' "$$PATH")
@@ -74,7 +74,7 @@ KOBJS := $(patsubst kernel/src/%.c,$(KOBJ)/%.o,$(KSRC)) \
          $(patsubst kernel/src/%.S,$(KOBJ)/%.S.o,$(KASM))
 
 .PHONY: all kernel user disk iso run run-headless debug limine toolchain \
-        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-edit test-gdb \
+        test test-host test-static test-boot test-fb test-panic test-user test-fs test-shell test-gui test-lang test-edit test-doom test-gdb \
         test-negative test-repro \
         clean distclean
 
@@ -153,7 +153,53 @@ $(UOBJ)/%.elf: $(UOBJ)/apps/%.o $(ULIB_OBJS) user/link.ld
 	$(LD) -m elf_x86_64 -nostdlib -static --no-dynamic-linker --build-id=none \
 	    -z max-page-size=0x1000 -T user/link.ld $(ULIB_OBJS) $< -o $@
 
-user: $(USER_ELFS)
+# ---- hylibc and DOOM (ADR 0013) --------------------------------------------
+LIBC_OBJS := $(patsubst user/libc/%.c,$(UOBJ)/libc/%.o,$(sort $(wildcard user/libc/*.c)))
+$(UOBJ)/libc/%.o: user/libc/%.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -I user/libc/include -c $< -o $@
+DOOM_DIR := third_party/doomgeneric/doomgeneric
+DOOM_SRCS := dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_main d_mode \
+    d_net f_finale f_wipe g_game hu_lib hu_stuff info i_cdmus i_endoom i_joystick i_scale \
+    i_sound i_system i_timer memio m_argv m_bbox m_cheat m_config m_controls m_fixed m_menu \
+    m_misc m_random p_ceilng p_doors p_enemy p_floor p_inter p_lights p_map p_maputl p_mobj \
+    p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch p_telept p_tick p_user r_bsp \
+    r_data r_draw r_main r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff \
+    s_sound tables v_video wi_stuff w_checksum w_file w_main w_wad z_zone w_file_stdc \
+    i_input i_video doomgeneric
+DOOM_OBJS := $(patsubst %,$(UOBJ)/doom/%.o,$(DOOM_SRCS)) $(UOBJ)/doom/doomgeneric_hydrogen.o
+# Third-party code, unmodified: its warnings are not ours to fix (-w).
+DCFLAGS := --target=x86_64-unknown-none-elf -std=gnu99 \
+    -ffreestanding -nostdinc -isystem $(CLANG_RESOURCE_DIR)/include \
+    -fno-stack-protector -fno-pic -fno-pie -fno-omit-frame-pointer \
+    -fno-asynchronous-unwind-tables -fno-unwind-tables -O2 -g -w \
+    -ffile-prefix-map=$(CURDIR)=. -DNORMALUNIX -D_DEFAULT_SOURCE \
+    -I user/libc/include -I user/lib -I user/include -I $(DOOM_DIR) -MMD -MP
+$(UOBJ)/doom/%.o: $(DOOM_DIR)/%.c
+	@mkdir -p $(@D)
+	$(CC) $(DCFLAGS) -c $< -o $@
+$(UOBJ)/doom/doomgeneric_hydrogen.o: user/apps/doom/doomgeneric_hydrogen.c
+	@mkdir -p $(@D)
+	$(CC) $(DCFLAGS) -Wall -Wextra -Werror -c $< -o $@
+DOOM_RT := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/wmclient.o \
+    $(UOBJ)/lib/gfx.o $(UOBJ)/lib/font.o
+$(UOBJ)/doom.elf: $(DOOM_OBJS) $(LIBC_OBJS) $(DOOM_RT) user/link.ld
+	$(LD) -m elf_x86_64 -nostdlib -static --no-dynamic-linker --build-id=none \
+	    -z max-page-size=0x1000 -T user/link.ld $(DOOM_RT) $(DOOM_OBJS) $(LIBC_OBJS) -o $@
+FREEDOOM_DIR := $(DEPS)/freedoom
+FREEDOOM_WAD := $(FREEDOOM_DIR)/freedoom1.wad
+$(FREEDOOM_WAD): tools/fetch-freedoom.sh tools/versions.sh
+	tools/fetch-freedoom.sh $(FREEDOOM_DIR)
+doom: $(UOBJ)/doom.elf
+# hylibc's own checks, run at boot.
+$(UOBJ)/libc/libctest.o: user/apps/libctest.c
+	@mkdir -p $(@D)
+	$(CC) $(UCFLAGS) -I user/libc/include -c $< -o $@
+$(UOBJ)/libctest.elf: $(UOBJ)/libc/libctest.o $(LIBC_OBJS) $(DOOM_RT) user/link.ld
+	$(LD) -m elf_x86_64 -nostdlib -static --no-dynamic-linker --build-id=none \
+	    -z max-page-size=0x1000 -T user/link.ld $(DOOM_RT) $< $(LIBC_OBJS) -o $@
+
+user: $(USER_ELFS) $(UOBJ)/doom.elf $(UOBJ)/libctest.elf
 
 # ---- Host tools (ADR 0009) -----------------------------------------------
 HOSTBIN := $(BUILD)/host
@@ -178,10 +224,12 @@ $(ASSETS)/terre.himg: assets/images/terre-apollo17.jpg $(MKIMAGE)
 # ---- Initramfs: programs in /bin, files of user/rootfs ---------------------
 INITRAMFS := $(BUILD)/initramfs.tar
 ROOTFS_FILES := $(sort $(shell find user/rootfs -type f))
-$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES) $(ASSETS)/terre.himg
+$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(UOBJ)/doom.elf $(UOBJ)/libctest.elf $(ROOTFS_FILES) $(ASSETS)/terre.himg $(FREEDOOM_WAD)
 	$(MKINITRAMFS) $@ $(SOURCE_DATE_EPOCH) dir:bin \
 	    $(foreach a,$(sort $(USER_APPS)),file:bin/$(a)=$(UOBJ)/$(a).elf) \
+	    file:bin/doom=$(UOBJ)/doom.elf file:bin/libctest=$(UOBJ)/libctest.elf \
 	    dir:data dir:etc dir:usr dir:usr/share dir:usr/share/images dir:usr/share/exemples \
+	    dir:usr/share/doom file:usr/share/doom/freedoom1.wad=$(FREEDOOM_WAD) \
 	    file:usr/share/images/terre.himg=$(ASSETS)/terre.himg \
 	    $(foreach f,$(ROOTFS_FILES),file:$(patsubst user/rootfs/%,%,$(f))=$(f))
 
@@ -287,6 +335,9 @@ test-lang: $(ISO) $(MKFAT32)
 test-edit: $(ISO) $(MKFAT32)
 	tools/test-edit.sh $(ISO) $(MKFAT32) $(BUILD)/edit
 
+test-doom: $(ISO) $(MKFAT32)
+	tools/test-doom.sh $(ISO) $(MKFAT32) $(BUILD)/doomtest
+
 test-fb: $(ISO)
 	tools/test-fb.sh $(ISO)
 
@@ -294,7 +345,7 @@ test-panic: $(KERNEL) $(LIMINE_STAMP) $(INITRAMFS)
 	tools/test-panic.sh $(KERNEL) $(LIMINE_DIR) $(BUILD)/panic $(INITRAMFS)
 
 test: toolchain test-host test-static test-boot test-fb test-panic test-user \
-      test-fs test-shell test-gui test-lang test-edit test-gdb test-negative test-repro
+      test-fs test-shell test-gui test-lang test-edit test-doom test-gdb test-negative test-repro
 	@echo "test: all checks passed"
 
 clean:
