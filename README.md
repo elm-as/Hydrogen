@@ -1,45 +1,130 @@
-# Hydrogen
+<div align="center">
 
-**An operating system built from the first instruction up.** No borrowed kernel and no black boxes: every layer, from UEFI boot to the compiler, belongs to the project and is meant to be read and understood line by line.
-
-Hydrogen is an independent x86-64 operating system targeting UEFI systems. It boots directly on virtual or physical hardware and is not based on the Linux or BSD kernel.
-
-## Current status
-Milestones **H0 (foundation)**, **H1 (first boot)**, **H2 (kernel core)**, **H3 (user space)**, **H4 (storage)**, **H5 (userland)** and **H6 (graphics)** are done: a pinned toolchain builds a reproducible UEFI ISO; QEMU boots it through Limine; the kernel validates the boot information, logs to serial and to a framebuffer console, reports failures with `panic`/`ASSERT`, a source location and a backtrace; it runs on its own GDT/TSS/IDT, page tables (NX, write-protect, guard pages), physical frame allocator and heap, and takes 100 Hz local APIC timer interrupts. Static ELF64 programs from `user/` run in ring 3, each in its own address space, preempted by a round-robin scheduler, and talk to the kernel through the `syscall` ABI of ADR 0008; a program that faults is killed and the system keeps running. Programs are loaded from an initramfs mounted at `/`; a FAT32 volume on a VirtIO disk is mounted at `/data`, and programs list, read and write files there through the file system calls of ADR 0009. The kernel starts `/bin/init`, which runs the boot programs and then a shell driven by the PS/2 keyboard (French AZERTY by default, ADR 0010) with `ls`, `cat`, `mkdir`, `rm`, `write`, `echo` and `uname`. The `gui` command starts a desktop (ADR 0011): a user-space compositor with movable windows, a mouse cursor, a terminal window and a clock, talking to applications through shared memory and message channels.
-
-![Hydrogen desktop](docs/images/h6-desktop.png) CPU exceptions are diagnosed by name, faulting address and cause. No other kernel functionality should be assumed to exist until it is implemented and tested.
-
-## Quick start
-```sh
-make            # build/hydrogen.iso   (Windows: hmake from cmd/PowerShell)
-make run        # boot it in QEMU with a persistent /data disk (build/disk.img)
-make test       # every check, H0 to H6
 ```
-On Windows: `hmake run` from PowerShell opens the QEMU window. Wait for the
-`hydrogen$` prompt, click in the window and type `help`, or `gui` for the desktop (leave it with Ctrl+Alt+Backspace or "Quitter"). Files written
-under `/data` stay in `build/disk.img` between runs; `hmake disk` makes a
-fresh one.
-Host setup: `docs/BUILDING.md`.
+ #   #  #   #  ####   ####    ###    ####  #####  #   #
+ #   #   # #   #   #  #   #  #   #  #      #      ##  #
+ #####    #    #   #  ####   #   #  # ###  ####   # # #
+ #   #    #    #   #  #  #   #   #  #   #  #      #  ##
+ #   #    #    ####   #   #   ###    ####  #####  #   #
+```
 
-## Repository layout
-| Path | Contents |
+**Un système d'exploitation x86-64 écrit à partir de zéro.**
+Pas de Linux, pas de BSD, pas de libc. Juste du C, de l'assembleur, et beaucoup de redémarrages dans QEMU.
+
+*Le dernier gros projet de 2026.*
+
+![Le bureau Hydrogen](docs/images/bureau.png)
+
+</div>
+
+---
+
+## C'est quoi ?
+
+Hydrogen démarre en UEFI sur un PC x86-64, prend la main sur la machine et fait tout le reste lui-même : la mémoire, les processus, le disque, le clavier, la souris, l'écran, les fenêtres.
+
+Le noyau, le shell, le gestionnaire de fenêtres et les applications sont tous écrits pour ce projet. Les seules pièces externes sont le chargeur de démarrage Limine, une police 8x8 du domaine public et une photo de la NASA. Tout est listé dans [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
+
+Le but à long terme : un OS complet, avec son propre langage de programmation en français, qui tourne aussi sur de vieux PC.
+
+## Ce qui marche aujourd'hui
+
+### Il démarre, et il parle français
+
+Au boot, le noyau affiche son logo, lance `init`, puis un shell. Le clavier est en **AZERTY** par défaut.
+
+![Le shell](docs/images/shell.png)
+
+```
+hydrogen$ mkdir /data/notes
+hydrogen$ write /data/notes/todo.txt bonjour le monde
+hydrogen$ cat /data/notes/todo.txt
+bonjour le monde
+```
+
+Les fichiers écrits dans `/data` vont sur un vrai disque FAT32 et y restent après un redémarrage.
+
+### Un bureau, avec la souris
+
+Tapez `gui` et Hydrogen passe en mode graphique : fond d'écran, barre en bas, fenêtres qu'on déplace, qu'on met au premier plan et qu'on ferme. Ctrl+Alt+Retour arrière (ou « Quitter ») ramène au shell texte.
+
+| Le terminal dans une fenêtre | Dessin |
 |---|---|
-| `kernel/` | Kernel sources (freestanding C17) and linker script. Runs on Hydrogen. |
-| `boot/` | Bootloader configuration. |
-| `tools/` | Host scripts: dependency fetch, QEMU launch, tests. Run on the developer's machine. |
-| `third_party/` | Unmodified external sources, each with version and license. |
-| `docs/` | Architecture, roadmap, testing, ADRs. |
-| `build/` | Generated outputs (ignored by git). |
+| ![Terminal](docs/images/terminal.png) | ![Dessin](docs/images/dessin.png) |
 
-## Documents
-- `docs/ARCHITECTURE.md`: system architecture.
-- `docs/ROADMAP.md`: milestone plan.
-- `docs/BUILDING.md`: host setup, build, run, debug.
-- `docs/TESTING.md`: verification strategy and recorded results.
-- `docs/THIRD_PARTY.md`: external components, versions, licenses.
-- `docs/DECISIONS-NEEDED.md`: unresolved decisions.
-- `docs/adr/`: architecture decision records.
-- `AGENTS.md`: persistent instructions for coding agents.
+Les applications :
+- **Terminal** : le shell, dans une fenêtre ;
+- **Horloge** : le temps depuis le démarrage ;
+- **Dessin** : on dessine à la souris, et « Enregistrer » sauve le dessin sur le disque ;
+- **Images** : affiche une image, ici la Terre vue par Apollo 17.
 
-## Important
-The use of a host operating system for editing, compiling and running QEMU does not make Hydrogen a hosted OS. The target kernel and user programs must execute on Hydrogen itself.
+![La Terre vue par Apollo 17 dans le visualiseur](docs/images/terre.png)
+
+## Sous le capot
+
+| Partie | Ce qu'il y a |
+|---|---|
+| Démarrage | UEFI, Limine, noyau ELF64 en moitié haute |
+| Processeur | GDT, TSS, IDT, APIC local à 100 Hz, I/O APIC via les tables ACPI |
+| Mémoire | allocateur de pages, tas noyau, pagination avec NX et pages de garde, un espace d'adressage par processus |
+| Processus | ring 3, ordonnanceur à tourniquet, `spawn` / `wait`, zombies et orphelins gérés par `init` |
+| Fichiers | initramfs (ustar) sur `/`, FAT32 sur `/data` (noms longs), VFS |
+| Matériel | PCI, disque VirtIO, clavier et souris PS/2 |
+| Communication | mémoire partagée, canaux de messages, services nommés, `poll` |
+| Graphisme | `libgfx` (rendu logiciel, transparence), compositeur en espace utilisateur qui ne redessine que ce qui change |
+
+Les choix importants sont expliqués dans [`docs/adr/`](docs/adr/), un fichier par décision.
+
+## L'essayer
+
+Il faut l'environnement décrit dans [`docs/BUILDING.md`](docs/BUILDING.md) (clang, lld, QEMU, xorriso).
+
+```sh
+make            # construit build/hydrogen.iso
+make run        # le lance dans QEMU, avec un disque /data qui reste d'une fois sur l'autre
+make test       # tous les tests
+```
+
+Sous Windows, `hmake` remplace `make` (depuis PowerShell : `.\hmake.cmd run`).
+
+Dans la fenêtre QEMU : attendez `hydrogen$`, cliquez dedans, tapez `help`, puis `gui`. Si QEMU garde la souris, Ctrl+Alt+G la libère.
+
+## Les tests
+
+Chaque étape a ses tests, et une étape n'est validée que quand ils passent tous. QEMU démarre l'ISO, tape au clavier, bouge la souris, prend des captures d'écran et vérifie les pixels. Le noyau contrôle aussi qu'aucune page mémoire n'est perdue à la fin d'une session.
+
+Le détail de chaque test et les résultats sont dans [`docs/TESTING.md`](docs/TESTING.md).
+
+## La route
+
+| Étape | Sujet | État |
+|---|---|---|
+| H0 | Outils, ISO reproductible | ✅ |
+| H1 | Premier démarrage, console | ✅ |
+| H2 | Cœur du noyau : interruptions, mémoire | ✅ |
+| H3 | Programmes en ring 3, appels système | ✅ |
+| H4 | Disque, fichiers, FAT32 | ✅ |
+| H5 | `init`, shell, clavier AZERTY | ✅ |
+| H6 | Graphisme, fenêtres, souris | ✅ |
+| H7 | **Le langage Hydrogen**, en français façon algorithme | 🔜 |
+| H8 | Faire tourner DOOM (portage de DoomGeneric, données Freedoom) | |
+| H9 | Maturité : son, réseau, multicœur, compilateur qui se compile lui-même | |
+
+Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : démarrer aussi en BIOS sur de vieilles machines (issue #6).
+
+## Organisation du dépôt
+
+```
+kernel/    le noyau (C17 + assembleur x86-64)
+user/      les programmes : init, sh, gui, term, paint, viewer...
+tools/     scripts de build et de test, outils pour le PC hôte
+tests/     tests unitaires exécutés sur le PC hôte
+assets/    images d'origine (licences dans docs/THIRD_PARTY.md)
+docs/      architecture, décisions (ADR), tests, feuille de route
+```
+
+---
+
+<div align="center">
+<sub>Hydrogen · 2026 · fait avec patience, café et beaucoup de <code>triple fault</code></sub>
+</div>

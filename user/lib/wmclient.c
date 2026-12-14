@@ -30,7 +30,7 @@ int wm_open(int w, int h, const char *title, struct gfx_surface *surface)
         hy_close((int)chan);
         return -HY_ENOMEM;
     }
-    *surface = (struct gfx_surface){ px, (int)ok.width, (int)ok.height, (int)ok.stride };
+    *surface = (struct gfx_surface){ .px = px, .w = (int)ok.width, .h = (int)ok.height, .stride = (int)ok.stride };
     return (int)chan;
 }
 

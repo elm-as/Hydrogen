@@ -606,8 +606,27 @@ static int64_t sys_shm_map(uint64_t fd)
     }
     shm_get(s);
     p->maps[slot] = s;
+    p->map_base[slot] = base;
     p->mmap_next = base + (s->pages + 1) * PAGE_SIZE; /* one unmapped page between */
     return (int64_t)base;
+}
+
+static int64_t sys_shm_unmap(uint64_t addr)
+{
+    struct process *p = sched_current()->process;
+    for (int i = 0; i < PROC_MAX_MAPS; i++) {
+        if (p->maps[i] != NULL && p->map_base[i] == addr) {
+            struct shm *s = p->maps[i];
+            for (size_t k = 0; k < s->pages; k++) {
+                vmm_unmap(p->space, addr + k * PAGE_SIZE);
+            }
+            p->maps[i] = NULL;
+            p->map_base[i] = 0;
+            shm_put(s);
+            return 0;
+        }
+    }
+    return -HY_EINVAL;
 }
 
 static int64_t sys_chan_create(uint64_t ufds)
@@ -972,6 +991,9 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
         break;
     case HY_SYS_SERVICE_CONNECT:
         ret = sys_service_connect(a0);
+        break;
+    case HY_SYS_SHM_UNMAP:
+        ret = sys_shm_unmap(a0);
         break;
     case HY_SYS_UPTIME_MS:
         ret = (int64_t)(timer_ticks() * (1000 / TIMER_HZ));

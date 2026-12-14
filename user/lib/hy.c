@@ -155,3 +155,8 @@ uint64_t hy_uptime_ms(void)
 {
     return (uint64_t)hy_syscall0(HY_SYS_UPTIME_MS);
 }
+
+long hy_shm_unmap(void *addr)
+{
+    return hy_syscall1(HY_SYS_SHM_UNMAP, (long)addr);
+}

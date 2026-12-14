@@ -186,10 +186,42 @@ sleep 0.5
 snap closed
 check "closed terminal is gone" "$(pix "${shots[-1]}" 700 400)" "$(pix "${shots[0]}" 700 400)"
 
+# Paint: draw a red stroke, save it to /data.
+move_to 514 780 # "Dessin"
+click
+waitlog '^\[proc\] pid [0-9]+ \(paint\) created'
+sleep 1.5
+move_to 300 300 # paint window at (132, 136), canvas from y = 176
+mon "mouse_button 1"; sleep 0.2
+move_to 500 350
+mon "mouse_button 0"; sleep 0.3
+move_to 482 156 # "Enregistrer"
+click
+waitlog '^\[paint\] save /data/dessin\.himg: 0$'
+snap paint
+# The cursor moved in steps of (100, 50) then (100, 0): the stroke goes
+# through (350, 325) and (450, 350).
+check "paint drew the red stroke" "$(pix "${shots[-1]}" 350 325)" e04f4f
+check "paint stroke, second segment" "$(pix "${shots[-1]}" 450 350)" e04f4f
+
+# Viewer: the Apollo 17 photo, pixel for pixel.
+move_to 642 780 # "Images"
+click
+waitlog '^\[viewer\] /usr/share/images/terre\.himg: 500x500, 1 frame\(s\)$'
+sleep 1.5
+snap viewer
+img="$(dirname "$iso")/assets/terre.himg"
+expect="$(od -An -tx1 -j $((24 + (250 * 500 + 250) * 4)) -N3 "$img" | awk '{print $3 $2 $1}')"
+check "viewer shows the photo (center pixel)" "$(pix "${shots[-1]}" 418 416)" "$expect"
+expect="$(od -An -tx1 -j $((24 + (100 * 500 + 400) * 4)) -N3 "$img" | awk '{print $3 $2 $1}')"
+check "viewer shows the photo (second pixel)" "$(pix "${shots[-1]}" 568 266)" "$expect"
+
 mon "sendkey ctrl-alt-backspace 30"
 waitlog '^\[gui\] leaving the desktop'
 waitlog '^\[fb\] screen returned to the text console'
 waitlog '^\[proc\] pid [0-9]+ \(clock\) exited'
+waitlog '^\[proc\] pid [0-9]+ \(paint\) exited'
+waitlog '^\[proc\] pid [0-9]+ \(viewer\) exited'
 sleep 1
 typed=1
 type_line "exit"

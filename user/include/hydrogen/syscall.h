@@ -45,7 +45,8 @@
 #define HY_SYS_SERVICE_REGISTER 25
 #define HY_SYS_SERVICE_CONNECT  26
 #define HY_SYS_UPTIME_MS   27
-#define HY_SYS_COUNT       28
+#define HY_SYS_SHM_UNMAP   28
+#define HY_SYS_COUNT       29
 
 /* chan_recv flags. */
 #define HY_NONBLOCK 1

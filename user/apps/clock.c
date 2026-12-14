@@ -2,6 +2,7 @@
  * yet), redrawn every second. */
 
 #include "gfx.h"
+#include "himgload.h"
 #include "hy.h"
 #include "wmclient.h"
 
@@ -36,8 +37,15 @@ int main(int argc, char **argv)
         hy_printf("clock: no compositor (error %d)\n", -chan);
         return 1;
     }
+    /* Draw off screen, then copy in one pass: the compositor may read the
+     * window at any time, and a half-drawn frame would show. */
+    struct gfx_surface off = { .px = page_alloc((uint64_t)s.w * s.h * 4), .w = s.w, .h = s.h, .stride = s.w };
+    if (off.px == NULL) {
+        return 1;
+    }
     for (;;) {
-        draw(&s);
+        draw(&off);
+        gfx_blit(&s, 0, 0, &off, 0);
         wm_damage(chan);
         struct hy_pollfd pf = { chan, 0, 0 };
         hy_poll(&pf, 1, (long)(1000 - hy_uptime_ms() % 1000));

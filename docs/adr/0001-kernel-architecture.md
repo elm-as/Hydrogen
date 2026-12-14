@@ -5,7 +5,7 @@
 - **Decision owners:** Hydrogen project maintainers
 
 ## Context
-Hydrogen needs a kernel architecture that supports a modern operating-system design while remaining feasible for a small project developed incrementally with AI assistance.
+Hydrogen needs a kernel architecture that supports a modern operating-system design while remaining feasible for a small project built step by step.
 
 The project requires protected user applications, graphics, storage, drivers, a native language runtime and a future DOOM port.
 

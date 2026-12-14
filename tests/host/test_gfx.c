@@ -18,7 +18,7 @@ static int checks, failures;
 #define W 32
 #define H 24
 static uint32_t px[W * H];
-static struct gfx_surface s = { px, W, H, W };
+static struct gfx_surface s = { .px = px, .w = W, .h = H, .stride = W };
 
 static uint32_t at(int x, int y) { return px[y * W + x]; }
 
@@ -110,7 +110,7 @@ int main(void)
 
     /* Blit: copy and blend, clipped. */
     uint32_t spx[4] = { red, red, 0x00000000u, half_white };
-    struct gfx_surface src = { spx, 2, 2, 2 };
+    struct gfx_surface src = { .px = spx, .w = 2, .h = 2, .stride = 2 };
     clear(black);
     gfx_blit(&s, 3, 4, &src, 0);
     CHECK(at(3, 4) == red && at(4, 4) == red && at(3, 5) == 0 && at(4, 5) == half_white);
@@ -138,6 +138,19 @@ int main(void)
     gfx_text(&s, 0, 0, "H", white, 2);
     CHECK(count(white) == 4 * n1);
     CHECK(gfx_text_width("abc", 3) == 72);
+
+    /* Clip rectangle and union. */
+    clear(black);
+    s.has_clip = 1;
+    s.clip = (struct gfx_rect){ 4, 4, 3, 2 };
+    gfx_fill(&s, 0, 0, W, H, red);
+    gfx_line(&s, 0, 5, 30, 5, white);
+    CHECK(count(red) == 3 && count(white) == 3 && at(4, 4) == red && at(6, 5) == white && at(7, 5) == black);
+    s.has_clip = 0;
+    struct gfx_rect u = gfx_union((struct gfx_rect){ 2, 3, 4, 4 }, (struct gfx_rect){ 10, 1, 2, 2 });
+    CHECK(u.x == 2 && u.y == 1 && u.w == 10 && u.h == 6);
+    u = gfx_union((struct gfx_rect){ 0, 0, 0, 0 }, (struct gfx_rect){ 5, 6, 7, 8 });
+    CHECK(u.x == 5 && u.y == 6 && u.w == 7 && u.h == 8);
 
     printf("gfx tests: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-14
 
 ## Context
-H4 must let user programs list, read and write files through documented interfaces (ROADMAP). This fixes the file system call ABI, the initramfs format, the first writable filesystem (decision 12 in `DECISIONS-NEEDED.md`) and the device path (PCI, VirtIO). Each is an interface that programs or disk images will depend on, so AGENTS.md requires an ADR first.
+H4 must let user programs list, read and write files through documented interfaces (ROADMAP). This fixes the file system call ABI, the initramfs format, the first writable filesystem (decision 12 in `DECISIONS-NEEDED.md`) and the device path (PCI, VirtIO). Each is an interface that programs or disk images will depend on, so the project rules require an ADR first.
 
 ## Decision
 

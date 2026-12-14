@@ -4,7 +4,7 @@
 - **Date:** 2026-12-14
 
 ## Context
-H3 introduces user mode. The system call ABI and the user program format are the first interfaces that code outside the kernel depends on; changing them later breaks every program. AGENTS.md requires an ADR before implementing them.
+H3 introduces user mode. The system call ABI and the user program format are the first interfaces that code outside the kernel depends on; changing them later breaks every program. the project rules require an ADR before implementing them.
 
 ## Decision
 

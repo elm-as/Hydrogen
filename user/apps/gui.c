@@ -29,7 +29,7 @@ static int listener;
 static int mx, my;
 static int drag = -1, drag_dx, drag_dy;
 static int pressed = -1; /* window that got the button down */
-static int dirty = 1;
+static struct gfx_rect damage; /* what must be redrawn; empty when w == 0 */
 static int quit;
 static int cascade;
 
@@ -93,6 +93,32 @@ static void unlist(int w)
     norder = j;
 }
 
+static void damage_add(int x, int y, int w, int h)
+{
+    damage = gfx_union(damage, (struct gfx_rect){ x, y, w, h });
+}
+
+/* Window frame with title bar, border and shadow. */
+static void damage_window(int w)
+{
+    if (wins[w].px != NULL) {
+        damage_add(wins[w].x - 1, wins[w].y - TITLE_H, wins[w].w + 8, wins[w].h + TITLE_H + 8);
+    }
+}
+
+#define CURSOR_W 12
+#define CURSOR_H 18
+
+static void damage_cursor(void)
+{
+    damage_add(mx, my, CURSOR_W, CURSOR_H);
+}
+
+static void damage_bar(void)
+{
+    damage_add(0, back.h - BAR_H, back.w, BAR_H);
+}
+
 static void send(int w, const void *msg, uint32_t len)
 {
     /* Never block on a slow client: drop the event if its queue is full. */
@@ -102,9 +128,12 @@ static void send(int w, const void *msg, uint32_t len)
 static void drop_window(int w)
 {
     hy_close(wins[w].chan);
+    damage_window(w);
     unlist(w);
     wins[w].used = 0;
-    /* The surface stays mapped until the compositor exits (no unmap call yet). */
+    if (wins[w].px != NULL) {
+        hy_shm_unmap(wins[w].px); /* frees the surface once the client unmaps too */
+    }
     wins[w].px = NULL;
     if (drag == w) {
         drag = -1;
@@ -112,7 +141,6 @@ static void drop_window(int w)
     if (pressed == w) {
         pressed = -1;
     }
-    dirty = 1;
 }
 
 /* ---- Desktop -------------------------------------------------------- */
@@ -134,8 +162,9 @@ static void draw_wallpaper(void)
     gfx_text(&wall, tx + 4, ty + 58, "systeme d'exploitation independant", 0xB0B0C0D0u, 2);
 }
 
-static const char *const bar_buttons[] = { "Terminal", "Horloge", "Quitter" };
-#define NBUTTONS 3
+static const char *const bar_buttons[] = { "Terminal", "Horloge", "Dessin", "Images", "Quitter" };
+static const char *const bar_programs[] = { "/bin/term", "/bin/clock", "/bin/paint", "/bin/viewer", NULL };
+#define NBUTTONS 5
 
 static int button_x(int i)
 {
@@ -201,7 +230,7 @@ static void draw_window(int w)
     gfx_text(&back, win->x + 8, fy + 5, win->title, C_TEXT, 2);
     gfx_round_rect(&back, win->x + win->w - CLOSE_SZ - 4, fy + 4, CLOSE_SZ, CLOSE_SZ, 4, C_CLOSE);
     gfx_text(&back, win->x + win->w - CLOSE_SZ + 1, fy + 9, "x", C_TEXT, 1);
-    struct gfx_surface content = { win->px, win->w, win->h, win->w };
+    struct gfx_surface content = { .px = win->px, .w = win->w, .h = win->h, .stride = win->w };
     gfx_blit(&back, win->x, win->y, &content, 0);
     gfx_rect_outline(&back, fx, fy, fw, win->h + TITLE_H + 1, focused ? C_ACCENT : C_TITLE_OFF);
 }
@@ -229,10 +258,11 @@ static void present(void)
 {
     uint8_t *base = (uint8_t *)(uintptr_t)fb.addr;
     int native = fb.red_shift == 16 && fb.green_shift == 8 && fb.blue_shift == 0;
-    for (uint32_t y = 0; y < fb.height; y++) {
+    struct gfx_rect r = back.has_clip ? back.clip : (struct gfx_rect){ 0, 0, back.w, back.h };
+    for (int y = r.y; y < r.y + r.h; y++) {
         uint32_t *out = (uint32_t *)(void *)(base + (uint64_t)y * fb.pitch);
         const uint32_t *in = back.px + (uint64_t)y * (uint32_t)back.stride;
-        for (uint32_t x = 0; x < fb.width; x++) {
+        for (int x = r.x; x < r.x + r.w; x++) {
             uint32_t p = in[x];
             if (!native) {
                 p = ((p >> 16 & 0xFF) << fb.red_shift) | ((p >> 8 & 0xFF) << fb.green_shift) |
@@ -243,8 +273,17 @@ static void present(void)
     }
 }
 
+/* Redraw and copy to the screen only the damaged rectangle. */
 static void compose(void)
 {
+    struct gfx_rect r = damage;
+    damage = (struct gfx_rect){ 0, 0, 0, 0 };
+    back.has_clip = 0;
+    if (!gfx_clip(&back, &r)) {
+        return;
+    }
+    back.clip = r;
+    back.has_clip = 1;
     gfx_blit(&back, 0, 0, &wall, 0);
     for (int i = 0; i < norder; i++) {
         draw_window(order[i]);
@@ -252,7 +291,7 @@ static void compose(void)
     draw_bar();
     draw_cursor();
     present();
-    dirty = 0;
+    back.has_clip = 0;
 }
 
 /* Startup animation: an electron circles the nucleus while the name
@@ -356,10 +395,13 @@ static void client_message(int w)
         struct wm_created c = { WM_CREATED, (uint32_t)cw, (uint32_t)ch, (uint32_t)cw };
         hy_chan_send(win->chan, &c, sizeof c, (int)fd, 0);
         hy_close((int)fd);
+        if (top_window() >= 0) {
+            damage_window(top_window()); /* loses the focus color */
+        }
         raise(w);
-        dirty = 1;
+        damage_window(w);
     } else if (u.type == WM_DAMAGE) {
-        dirty = 1;
+        damage_add(win->x, win->y, win->w, win->h);
     }
 }
 
@@ -400,16 +442,12 @@ static void on_button(uint32_t button, int down)
         return;
     }
     int b = button_at(mx, my);
-    if (b == 0) {
-        launch("/bin/term");
-        return;
-    }
-    if (b == 1) {
-        launch("/bin/clock");
-        return;
-    }
-    if (b == 2) {
-        quit = 1;
+    if (b >= 0) {
+        if (bar_programs[b] != NULL) {
+            launch(bar_programs[b]);
+        } else {
+            quit = 1;
+        }
         return;
     }
     int in_title = 0;
@@ -417,8 +455,11 @@ static void on_button(uint32_t button, int down)
     if (w < 0) {
         return;
     }
-    raise(w);
-    dirty = 1;
+    if (w != top_window()) {
+        damage_window(top_window()); /* loses the focus color */
+        raise(w);
+        damage_window(w);
+    }
     struct window *win = &wins[w];
     if (in_title) {
         if (mx >= win->x + win->w - CLOSE_SZ - 4) {
@@ -443,6 +484,13 @@ static void handle_input(void)
         for (long i = 0; i < n; i++) {
             switch (ev[i].type) {
             case HY_EV_MOUSE_MOVE:
+                damage_cursor();
+                if (my >= back.h - BAR_H - CURSOR_H) {
+                    damage_bar(); /* button hover */
+                }
+                if (drag >= 0) {
+                    damage_window(drag);
+                }
                 mx += ev[i].dx;
                 my += ev[i].dy;
                 mx = mx < 0 ? 0 : (mx >= back.w ? back.w - 1 : mx);
@@ -453,10 +501,14 @@ static void handle_input(void)
                     if (wins[drag].y < TITLE_H) {
                         wins[drag].y = TITLE_H;
                     }
+                    damage_window(drag);
                 } else if (pressed >= 0) {
                     mouse_to(pressed, HY_EV_MOUSE_MOVE, 0);
                 }
-                dirty = 1;
+                damage_cursor();
+                if (my >= back.h - BAR_H - CURSOR_H) {
+                    damage_bar();
+                }
                 break;
             case HY_EV_BUTTON_DOWN:
                 on_button(ev[i].code, 1);
@@ -494,10 +546,10 @@ int main(int argc, char **argv)
         hy_printf("gui: cannot take the screen (error %ld)\n", -r);
         return 1;
     }
-    back = (struct gfx_surface){ alloc_pixels((int)fb.width, (int)fb.height), (int)fb.width, (int)fb.height,
-                                 (int)fb.width };
-    wall = (struct gfx_surface){ alloc_pixels((int)fb.width, (int)fb.height), (int)fb.width, (int)fb.height,
-                                 (int)fb.width };
+    back = (struct gfx_surface){ .px = alloc_pixels((int)fb.width, (int)fb.height), .w = (int)fb.width,
+                                 .h = (int)fb.height, .stride = (int)fb.width };
+    wall = (struct gfx_surface){ .px = alloc_pixels((int)fb.width, (int)fb.height), .w = (int)fb.width,
+                                 .h = (int)fb.height, .stride = (int)fb.width };
     if (back.px == NULL || wall.px == NULL) {
         hy_printf("gui: out of memory\n");
         return 1;
@@ -514,6 +566,7 @@ int main(int argc, char **argv)
 
     splash();
     draw_wallpaper();
+    damage_add(0, 0, back.w, back.h);
     hy_printf("[gui] desktop ready (%ux%u)\n", fb.width, fb.height);
     launch("/bin/clock");
 
@@ -545,9 +598,9 @@ int main(int argc, char **argv)
         uint64_t sec = hy_uptime_ms() / 1000;
         if (sec != last_second) {
             last_second = sec;
-            dirty = 1; /* bar clock */
+            damage_bar(); /* bar clock */
         }
-        if (dirty) {
+        if (damage.w > 0) {
             compose();
         }
     }

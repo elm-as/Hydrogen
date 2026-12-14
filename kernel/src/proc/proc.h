@@ -40,6 +40,7 @@ struct process {
     int exit_status;
     struct file *files[PROC_MAX_FILES]; /* open file table (H4) */
     struct shm *maps[PROC_MAX_MAPS];     /* mapped shared memory (H6) */
+    uint64_t map_base[PROC_MAX_MAPS];    /* where each one is mapped */
     uint64_t mmap_next;                  /* next free address for mappings */
 };
 

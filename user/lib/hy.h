@@ -55,6 +55,7 @@ long hy_spawn_fds(const char *path, const char *const *argv, const int32_t fds[3
 long hy_fb_acquire(struct hy_fb_info *info);
 long hy_shm_create(size_t pages);
 void *hy_shm_map(int fd); /* NULL on error */
+long hy_shm_unmap(void *addr);
 long hy_chan_create(int32_t fds[2]);
 long hy_chan_send(int fd, const void *data, uint32_t len, int pass_fd, int flags);
 long hy_chan_recv(int fd, struct hy_msg *msg, int flags);

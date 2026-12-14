@@ -5,10 +5,29 @@
 static int min_i(int a, int b) { return a < b ? a : b; }
 static int max_i(int a, int b) { return a > b ? a : b; }
 
+struct gfx_rect gfx_union(struct gfx_rect a, struct gfx_rect b)
+{
+    if (a.w <= 0 || a.h <= 0) {
+        return b;
+    }
+    if (b.w <= 0 || b.h <= 0) {
+        return a;
+    }
+    int x0 = min_i(a.x, b.x), y0 = min_i(a.y, b.y);
+    int x1 = max_i(a.x + a.w, b.x + b.w), y1 = max_i(a.y + a.h, b.y + b.h);
+    return (struct gfx_rect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
 int gfx_clip(const struct gfx_surface *s, struct gfx_rect *r)
 {
     int x0 = max_i(r->x, 0), y0 = max_i(r->y, 0);
     int x1 = min_i(r->x + r->w, s->w), y1 = min_i(r->y + r->h, s->h);
+    if (s->has_clip) {
+        x0 = max_i(x0, s->clip.x);
+        y0 = max_i(y0, s->clip.y);
+        x1 = min_i(x1, s->clip.x + s->clip.w);
+        y1 = min_i(y1, s->clip.y + s->clip.h);
+    }
     if (x1 <= x0 || y1 <= y0) {
         return 0;
     }
@@ -104,7 +123,8 @@ void gfx_round_rect(struct gfx_surface *s, int x, int y, int w, int h, int r, ui
 
 static void plot(struct gfx_surface *s, int x, int y, uint32_t color)
 {
-    if (x >= 0 && y >= 0 && x < s->w && y < s->h) {
+    struct gfx_rect r = { x, y, 1, 1 };
+    if (gfx_clip(s, &r)) {
         s->px[y * s->stride + x] = color;
     }
 }

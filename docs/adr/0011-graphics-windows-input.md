@@ -71,4 +71,5 @@ H6 asks that a user interact with several native windows using the keyboard and 
   - read() and write() also work on a channel (one message per call), which is how `sh` runs inside `term`.
   - `sh` exits when its input reaches end of file.
   - The startup animation and the wallpaper are drawn by code. No third-party image is used yet, so `mkimage`, `.himg` and `stb_image` are not added.
-- Not done yet (follow-up issues): `viewer` and `paint`, image assets, an unmap call (a closed window's surface stays mapped in the compositor until it exits, then everything is freed; the leak check confirms it), damage rectangles (the compositor redraws the whole screen on each change), the wheel.
+- Second step (same day): `shm_unmap` (call 28) frees a closed window's surface; the compositor redraws and copies only the damaged rectangle (`libgfx` surfaces gained a clip rectangle); `.himg`, `tools/host/mkimage` with `stb_image`, and the first asset (the Apollo 17 photo of the Earth, public domain); the apps `viewer` (shows a `.himg`, animated when it has several frames) and `paint` (draws with the mouse, saves to `/data/dessin.himg`).
+- Not done: the mouse wheel; no animated GIF asset is shipped yet (the format and `viewer` support frames).

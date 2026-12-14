@@ -6,15 +6,21 @@
 
 #include <stdint.h>
 
+struct gfx_rect {
+    int x, y, w, h;
+};
+
 struct gfx_surface {
     uint32_t *px;
     int w, h;
     int stride; /* in pixels */
+    /* When has_clip is set, drawing only touches pixels inside clip. */
+    int has_clip;
+    struct gfx_rect clip;
 };
 
-struct gfx_rect {
-    int x, y, w, h;
-};
+/* Union of two rectangles (an empty one, w or h <= 0, is ignored). */
+struct gfx_rect gfx_union(struct gfx_rect a, struct gfx_rect b);
 
 #define GFX_RGB(r, g, b) (0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 

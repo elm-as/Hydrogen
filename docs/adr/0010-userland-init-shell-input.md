@@ -4,7 +4,7 @@
 - **Date:** 2026-12-14
 
 ## Context
-H5 asks that Hydrogen boot into its own user space and launch independent programs (ROADMAP). Today the kernel starts every program listed in `/etc/boot.list` and waits for all of them. A shell needs three things the ABI lacks: starting a program from user space, waiting for it, and reading keyboard input. These extend ADR 0008 and ADR 0009, so AGENTS.md requires an ADR first.
+H5 asks that Hydrogen boot into its own user space and launch independent programs (ROADMAP). Today the kernel starts every program listed in `/etc/boot.list` and waits for all of them. A shell needs three things the ABI lacks: starting a program from user space, waiting for it, and reading keyboard input. These extend ADR 0008 and ADR 0009, so the project rules require an ADR first.
 
 ## Decision
 

@@ -103,7 +103,7 @@ $(LIMINE_STAMP):
 # No SSE/x87: H3 does not save FPU state across context switches yet.
 UOBJ := $(BUILD)/user
 USER_APPS := ping pong spin isolate badptr fstest init sh ls cat mkdir rm write uname true spawntest \
-             gui clock term
+             gui clock term paint viewer
 USER_ELFS := $(patsubst %,$(UOBJ)/%.elf,$(USER_APPS))
 UCFLAGS := \
     --target=x86_64-unknown-none-elf -std=c17 \
@@ -116,7 +116,7 @@ UCFLAGS := \
     -I user/include -I user/lib -I kernel/src -MMD -MP \
     -DHYDROGEN_VERSION='"$(HYDROGEN_VERSION)"'
 ULIB_OBJS := $(UOBJ)/lib/crt0.S.o $(UOBJ)/lib/hy.o $(UOBJ)/lib/format.o $(UOBJ)/lib/string.o \
-             $(UOBJ)/lib/gfx.o $(UOBJ)/lib/wmclient.o $(UOBJ)/lib/font.o
+             $(UOBJ)/lib/gfx.o $(UOBJ)/lib/wmclient.o $(UOBJ)/lib/font.o $(UOBJ)/lib/himgload.o
 
 $(UOBJ)/lib/%.S.o: user/lib/%.S
 	@mkdir -p $(@D)
@@ -148,14 +148,27 @@ MKFAT32 := $(HOSTBIN)/mkfat32.exe
 $(HOSTBIN)/%.exe: tools/host/%.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Werror $< -o $@
+# mkimage includes stb_image (third party, host only): no -Werror on it.
+MKIMAGE := $(HOSTBIN)/mkimage.exe
+$(MKIMAGE): tools/host/mkimage.c third_party/stb/stb_image.h user/include/hydrogen/himg.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c17 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-sign-compare \
+	    -I third_party/stb -I user/include $< -o $@
+
+# ---- Image assets (royalty-free, see docs/THIRD_PARTY.md) ------------------
+ASSETS := $(BUILD)/assets
+$(ASSETS)/terre.himg: assets/images/terre-apollo17.jpg $(MKIMAGE)
+	@mkdir -p $(@D)
+	$(MKIMAGE) $< $@ 500 500
 
 # ---- Initramfs: programs in /bin, files of user/rootfs ---------------------
 INITRAMFS := $(BUILD)/initramfs.tar
 ROOTFS_FILES := $(sort $(shell find user/rootfs -type f))
-$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES)
+$(INITRAMFS): $(MKINITRAMFS) $(USER_ELFS) $(ROOTFS_FILES) $(ASSETS)/terre.himg
 	$(MKINITRAMFS) $@ $(SOURCE_DATE_EPOCH) dir:bin \
 	    $(foreach a,$(sort $(USER_APPS)),file:bin/$(a)=$(UOBJ)/$(a).elf) \
-	    dir:data dir:etc \
+	    dir:data dir:etc dir:usr dir:usr/share dir:usr/share/images \
+	    file:usr/share/images/terre.himg=$(ASSETS)/terre.himg \
 	    $(foreach f,$(ROOTFS_FILES),file:$(patsubst user/rootfs/%,%,$(f))=$(f))
 
 # ---- Test disk: a fresh FAT32 image for /data -----------------------------
