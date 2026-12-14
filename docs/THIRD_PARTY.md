@@ -10,6 +10,7 @@ Every external component, its version, license and role. Nothing listed here is 
 | edk2 / OVMF firmware | shipped with QEMU 11.1.0 | BSD-2-Clause-Patent and others (see QEMU's `share/edk2-licenses.txt`) | Host only, from the QEMU installation | Emulated UEFI firmware for testing. Not distributed by Hydrogen. |
 | LLVM (clang, lld, tools) | 22.1.8 | Apache-2.0 WITH LLVM-exception | Host only | Cross compiler and linker. Clang's freestanding headers (`stdint.h`, `stddef.h`, `stdbool.h`) are used by the kernel. |
 | GNU make, xorriso, GDB | see ADR 0006 | GPL | Host only | Build, ISO authoring, debugging. Not distributed. |
+| dosfstools (`mkfs.fat`, `fsck.fat`) | 4.2 | GPL-3.0 | Host only, tests | Independent FAT32 reference: formats a test image and checks images written by the Hydrogen driver. Not distributed. |
 
 ## Notes
 - The Limine release archive also has a detached signature (`limine-binary.tar.gz.sig`). It is not verified yet; the SHA-256 pin was recorded from the official GitHub release on 2026-12-14. Verifying the signature against the maintainer's key is open work.

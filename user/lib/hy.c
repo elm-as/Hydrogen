@@ -25,11 +25,17 @@ long hy_abi_version(void) { return hy_syscall0(HY_SYS_ABI_VERSION); }
 long hy_open(const char *path, int flags) { return hy_syscall3(HY_SYS_OPEN, (long)path, flags, 0); }
 long hy_read(int fd, void *buf, size_t len) { return hy_syscall3(HY_SYS_READ, fd, (long)buf, (long)len); }
 long hy_close(int fd) { return hy_syscall1(HY_SYS_CLOSE, fd); }
-long hy_readdir(int fd, void *entry, size_t size)
+long hy_readdir(int fd, struct hy_dirent *entry, size_t size)
 {
     return hy_syscall3(HY_SYS_READDIR, fd, (long)entry, (long)size);
 }
-long hy_stat(const char *path, void *st) { return hy_syscall3(HY_SYS_STAT, (long)path, (long)st, 0); }
+long hy_stat(const char *path, struct hy_stat *st)
+{
+    return hy_syscall3(HY_SYS_STAT, (long)path, (long)st, 0);
+}
+long hy_seek(int fd, int64_t offset, int whence) { return hy_syscall3(HY_SYS_SEEK, fd, offset, whence); }
+long hy_mkdir(const char *path) { return hy_syscall1(HY_SYS_MKDIR, (long)path); }
+long hy_unlink(const char *path) { return hy_syscall1(HY_SYS_UNLINK, (long)path); }
 
 size_t hy_strlen(const char *s)
 {

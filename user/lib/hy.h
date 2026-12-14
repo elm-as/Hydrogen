@@ -40,8 +40,11 @@ long hy_abi_version(void);
 long hy_open(const char *path, int flags);
 long hy_read(int fd, void *buf, size_t len);
 long hy_close(int fd);
-long hy_readdir(int fd, void *entry, size_t size);
-long hy_stat(const char *path, void *st);
+long hy_readdir(int fd, struct hy_dirent *entry, size_t size);
+long hy_stat(const char *path, struct hy_stat *st);
+long hy_seek(int fd, int64_t offset, int whence);
+long hy_mkdir(const char *path);
+long hy_unlink(const char *path);
 
 /* printf to fd 1 (see kernel/src/lib/format.h for the supported subset). */
 void hy_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

@@ -32,6 +32,15 @@ run_dir="$(dirname "$iso")"
 vars="$run_dir/ovmf-vars-$mode.fd"
 cp "$vars_template" "$vars"
 
+# Data disk (ADR 0009): HYDROGEN_DISK names a raw image; without it a
+# blank 1 MiB scratch image is used so the VirtIO device is always present
+# and the kernel's "no FAT32 volume" path is exercised.
+disk="${HYDROGEN_DISK:-}"
+if [ -z "$disk" ]; then
+    disk="${iso%.iso}-$mode-blank.img"
+    head -c 1048576 /dev/zero > "$disk"
+fi
+
 args=(
     -machine q35
     -cpu qemu64
@@ -40,6 +49,8 @@ args=(
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$(hydrogen_native_path "$code")"
     -drive "if=pflash,format=raw,unit=1,file=$(hydrogen_native_path "$vars")"
     -cdrom "$(hydrogen_native_path "$iso")"
+    -drive "if=none,id=hd0,format=raw,file=$(hydrogen_native_path "$disk")"
+    -device virtio-blk-pci,drive=hd0,disable-legacy=on
     -boot d
 )
 

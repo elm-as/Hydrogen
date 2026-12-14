@@ -9,6 +9,8 @@
 #ifndef HYDROGEN_SYSCALL_H
 #define HYDROGEN_SYSCALL_H
 
+#include <stdint.h>
+
 #define HY_ABI_VERSION 1
 
 #define HY_SYS_ABI_VERSION 0
@@ -24,7 +26,44 @@
 #define HY_SYS_READDIR     9
 #define HY_SYS_STAT        10
 
-#define HY_SYS_COUNT       11
+#define HY_SYS_SEEK        11
+#define HY_SYS_MKDIR       12
+#define HY_SYS_UNLINK      13
+#define HY_SYS_COUNT       14
+
+/* open() flags (ADR 0009). */
+#define HY_O_RDONLY  0x0
+#define HY_O_WRONLY  0x1
+#define HY_O_RDWR    0x2
+#define HY_O_ACCMODE 0x3
+#define HY_O_CREAT   0x40
+#define HY_O_TRUNC   0x200
+#define HY_O_APPEND  0x400
+
+/* seek() whence. */
+#define HY_SEEK_SET 0
+#define HY_SEEK_CUR 1
+#define HY_SEEK_END 2
+
+/* File types in hy_dirent.type and hy_stat.type. */
+#define HY_TYPE_FILE 1
+#define HY_TYPE_DIR  2
+
+#define HY_PATH_MAX 255
+#define HY_NAME_MAX 59
+
+struct hy_dirent {
+    uint64_t inode;
+    uint32_t type;
+    char name[60];
+};
+
+struct hy_stat {
+    uint64_t inode;
+    uint64_t size;
+    uint32_t type;
+    uint32_t links;
+};
 
 /* Error codes (returned negated). */
 #define HY_EPERM   1  /* operation not permitted */

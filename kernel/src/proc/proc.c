@@ -5,6 +5,7 @@
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/percpu.h"
 #include "console/console.h"
+#include "fs/vfs.h"
 #include "lib/elf.h"
 #include "lib/string.h"
 #include "mm/heap.h"
@@ -248,6 +249,11 @@ static void free_thread(struct thread *t)
     struct process *p = t->process;
     vmm_free_kernel_stack(t->kstack_top, t->kstack_pages);
     if (p != NULL) {
+        for (int i = 0; i < PROC_MAX_FILES; i++) {
+            if (p->files[i] != NULL) {
+                file_release(p->files[i]);
+            }
+        }
         vmm_destroy_user_space(p->space);
         kfree(p);
     }
