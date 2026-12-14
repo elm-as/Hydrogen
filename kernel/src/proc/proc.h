@@ -53,12 +53,17 @@ struct thread {
     uint64_t wake_tick;
     uint64_t poll_deadline; /* tick at which a pending poll() times out, 0 if none */
     struct process *process;       /* NULL for kernel threads */
+    uint8_t *fpu;                  /* FXSAVE area, user threads only (ADR 0013) */
     struct thread *next;           /* circular list of all threads */
 };
 
 /* Adopt the running boot code as thread 0 (kernel thread, never exits) and
  * hook the scheduler to the timer. */
 void sched_init(uint64_t boot_stack_top);
+
+/* Turn on the FPU and SSE for user code and record the clean state new
+ * threads start from (ADR 0013). */
+void fpu_init(void);
 
 struct thread *sched_current(void);
 

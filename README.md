@@ -57,9 +57,18 @@ Les applications :
 - **Horloge** : le temps depuis le démarrage ;
 - **Dessin** : on dessine à la souris, et « Enregistrer » sauve le dessin sur le disque ;
 - **Images** : affiche une image, ici la Terre vue par Apollo 17 ;
-- **Éditeur** : pour écrire et lancer des programmes en langage Hydrogen (plus bas).
+- **Éditeur** : pour écrire et lancer des programmes en langage Hydrogen (plus bas) ;
+- **DOOM** : oui, DOOM (juste en dessous).
 
 ![La Terre vue par Apollo 17 dans le visualiseur](docs/images/terre.png)
+
+### Et il fait tourner DOOM
+
+Le bouton **DOOM** lance le vrai moteur (DoomGeneric) dans une fenêtre du bureau, avec les niveaux libres de [Freedoom](https://freedoom.github.io). Flèches pour bouger, Ctrl pour tirer, Espace pour ouvrir les portes, Échap pour le menu.
+
+![DOOM dans Hydrogen](docs/images/doom.png)
+
+Pour y arriver, Hydrogen a appris à sauvegarder les registres de calcul à virgule (FPU/SSE) de chaque programme, et s'est doté de **hylibc**, une petite bibliothèque C maison (`printf`, `malloc`, `fopen`...). Le moteur de DOOM est compilé tel quel, sans une ligne modifiée.
 
 ### Son propre langage, en français
 
@@ -141,7 +150,7 @@ Le détail de chaque test et les résultats sont dans [`docs/TESTING.md`](docs/T
 | H5 | `init`, shell, clavier AZERTY | ✅ |
 | H6 | Graphisme, fenêtres, souris | ✅ |
 | H7 | **Le langage Hydrogen**, en français façon algorithme | ✅ |
-| H8 | Faire tourner DOOM (portage de DoomGeneric, données Freedoom) | |
+| H8 | **DOOM** : FPU/SSE, bibliothèque C, DoomGeneric et Freedoom | ✅ |
 | H9 | Maturité : son, réseau, multicœur, compilateur qui se compile lui-même | |
 
 Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : démarrer aussi en BIOS sur de vieilles machines (issue #6).
@@ -151,12 +160,20 @@ Le plan complet est dans [`docs/ROADMAP.md`](docs/ROADMAP.md). Plus tard : déma
 ```
 kernel/    le noyau (C17 + assembleur x86-64)
 lang/      le langage Hydrogen : compilateur et machine virtuelle
-user/      les programmes : init, sh, gui, term, paint, viewer, hy, edit...
+user/      les programmes : init, sh, gui, term, paint, viewer, hy, edit, doom...
+           et hylibc, la petite bibliothèque C (user/libc)
+third_party/  le code venu d'ailleurs, tel quel (DoomGeneric, stb_image...)
 tools/     scripts de build et de test, outils pour le PC hôte
 tests/     tests unitaires exécutés sur le PC hôte
 assets/    images d'origine (licences dans docs/THIRD_PARTY.md)
 docs/      architecture, décisions (ADR), tests, feuille de route
 ```
+
+## Licence
+
+Hydrogen est un logiciel libre sous **GPL-3.0-or-later** (voir [`LICENSE`](LICENSE)) : vous pouvez l'utiliser, l'étudier, le modifier et le redistribuer, à condition de publier vos modifications sous la même licence.
+
+Les composants externes gardent leur propre licence (Limine en BSD, la police 8x8 et la photo d'Apollo 17 dans le domaine public, stb_image en domaine public ou MIT, DoomGeneric en GPL-2.0 ou ultérieure, les données Freedoom en BSD-3-Clause), listées dans [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
 
 ---
 

@@ -37,6 +37,8 @@ static struct block *next_of(struct block *b)
     return n < heap_end ? (struct block *)(uintptr_t)n : NULL;
 }
 
+static size_t held_frames; /* frames grow() took, page tables included */
+
 static bool grow(uint64_t min_bytes)
 {
     uint64_t bytes = (min_bytes + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -46,13 +48,16 @@ static bool grow(uint64_t min_bytes)
     if (heap_end + bytes > KERNEL_HEAP_LIMIT) {
         return false;
     }
+    size_t free_before = pmm_free_frames();
     for (uint64_t off = 0; off < bytes; off += PAGE_SIZE) {
         uint64_t frame = pmm_alloc();
         if (frame == 0 || !vmm_map(vmm_kernel_space(), heap_end + off, frame,
                                    PTE_WRITE | PTE_NX)) {
+            held_frames += free_before - pmm_free_frames();
             return false; /* pages mapped so far stay part of the heap */
         }
     }
+    held_frames += free_before - pmm_free_frames(); /* pages and page tables */
 
     /* Turn the new space into a free block, merged with a free last block. */
     struct block *last = first;
@@ -185,6 +190,11 @@ void kfree(void *ptr)
 size_t heap_used_bytes(void)
 {
     return used_bytes;
+}
+
+size_t heap_pages(void)
+{
+    return held_frames;
 }
 
 void heap_check(void)

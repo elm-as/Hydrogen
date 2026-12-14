@@ -153,3 +153,14 @@ Found on the way: one expected column in test_lang was wrong (the test, not the 
 
 `hmake.cmd test`: rc=0 in 795 s, test-edit (8 checks) and every earlier target PASS.
 Found on the way: two mistakes in the test itself (the bar button position, and the expected error position, which is line 7 column 30).
+
+### H8: DOOM (2026-12-14)
+
+| Target | Script | What it checks |
+|---|---|---|
+| `make test-doom` | `tools/test-doom.sh` | DOOM from the desktop bar: Freedoom title screen, Enter x4 starts a game (picture changes), arrows move the player, quit through the menu (status 0), window gone, `/data/.savegame/` made, no leak, no panic (9 checks). |
+
+`test-user` also checks `fputest` (FPU/SSE state kept across preemption, two rounding modes, exact sums) and `libctest` (33 hylibc checks).
+
+Full suite `hmake.cmd test`: rc=0 in 842 s, every target PASS. That run did not include `test-doom` yet (it was missing from the `test` list; added after). Then, on version 0.8.0-h8: `test-doom`, `test-boot` and `test-repro` PASS.
+Found on the way: the leak check counted kernel heap growth as a leak (fixed, see ADR 0013); DoomGeneric does not save its settings (upstream code disabled), so the test checks the save directory instead.

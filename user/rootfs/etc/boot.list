@@ -6,3 +6,5 @@
 /bin/badptr
 /bin/fstest
 /bin/spawntest
+/bin/fputest
+/bin/libctest
