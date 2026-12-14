@@ -38,4 +38,9 @@ uint32_t fb_console_cols(void);
 uint32_t fb_console_cell_height(void);
 uint32_t fb_console_scale(void);
 
+/* While a user program owns the screen (ADR 0011) the console draws
+ * nothing; kernel messages still go to serial. */
+void fb_console_set_enabled(bool on);
+const struct fb_info *fb_current(void);
+
 #endif

@@ -13,4 +13,11 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *frame);
  * for the current process with the user bit (and write bit if asked). */
 bool user_range_ok(uint64_t addr, uint64_t len, bool writable);
 
+/* Give the screen back to the text console if `pid` owns it. */
+void fb_release_owner(int pid);
+
+/* User addresses where shared memory and the framebuffer are mapped. */
+#define USER_MMAP_BASE 0x0000600000000000ull
+#define USER_FB_BASE   0x0000500000000000ull
+
 #endif

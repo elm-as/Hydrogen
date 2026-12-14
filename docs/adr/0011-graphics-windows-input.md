@@ -1,6 +1,6 @@
 # ADR 0011: Graphics, Windows and Input Events
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-14)
 - **Date:** 2026-12-14
 
 ## Context

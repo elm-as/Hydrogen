@@ -264,7 +264,7 @@ static void free_level(uint64_t phys, int level)
         uint64_t child = t[i] & PTE_ADDR_MASK;
         if (level > 0) {
             free_level(child, level - 1);
-        } else if (pmm_is_managed(child)) {
+        } else if (!(t[i] & PTE_SHARED) && pmm_is_managed(child)) {
             pmm_free(child);
         }
     }

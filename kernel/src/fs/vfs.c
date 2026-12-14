@@ -141,7 +141,15 @@ int vfs_lookup_parent(const char *path, struct vnode **dir, const char **name, s
 void file_release(struct file *f)
 {
     if (--f->refs == 0) {
-        vnode_put(f->vnode);
+        switch (f->kind) {
+        case FILE_VNODE:
+            vnode_put(f->vnode);
+            break;
+        case FILE_SHM:
+        case FILE_CHAN:
+            ipc_object_release(f->kind, f->obj);
+            break;
+        }
         kfree(f);
     }
 }
