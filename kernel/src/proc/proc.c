@@ -24,7 +24,6 @@ static struct thread boot_thread;
 static struct thread *current;
 static int next_pid = 1;
 static int next_tid = 1;
-static size_t live_processes;
 
 struct thread *sched_current(void)
 {
@@ -45,7 +44,7 @@ static struct interrupt_frame *on_tick(struct interrupt_frame *frame)
 static struct interrupt_frame *on_user_fault(struct interrupt_frame *frame)
 {
     struct process *p = current->process;
-    kprintf("[proc] pid %d (%s) killed: exception %s at %p, address %p\n",
+    klog("[proc] pid %d (%s) killed: exception %s at %p, address %p\n",
             p->pid, p->name, exception_name(frame->vector), (void *)frame->rip,
             (void *)read_cr2());
     return process_exit_current(frame, 128 + (int)frame->vector);
@@ -153,32 +152,97 @@ static bool load_segments(address_space_t as, const uint8_t *file, const struct 
     return true;
 }
 
-static bool setup_user_stack(address_space_t as, uint64_t *rsp)
+/* Copy bytes into another address space through the direct map. */
+static bool copy_to_space(address_space_t as, uint64_t va, const void *src, size_t n)
 {
-    uint64_t top_frame = 0;
+    const uint8_t *s = src;
+    while (n > 0) {
+        uint64_t flags;
+        uint64_t pa = vmm_translate(as, va, &flags);
+        if (pa == 0) {
+            return false;
+        }
+        size_t chunk = PAGE_SIZE - (va & (PAGE_SIZE - 1));
+        if (chunk > n) {
+            chunk = n;
+        }
+        memcpy(phys_to_virt(pa), s, chunk);
+        va += chunk;
+        s += chunk;
+        n -= chunk;
+    }
+    return true;
+}
+
+/* Map the stack and lay out argc, argv[], NULL, envp NULL (ADR 0008,
+ * ADR 0010): strings at the top, then the 16-byte aligned vector. */
+static bool setup_user_stack(address_space_t as, const char *const *argv, size_t argc,
+                             uint64_t *rsp)
+{
     for (uint64_t i = 0; i < USER_STACK_PAGES; i++) {
         uint64_t va = USER_STACK_TOP - (i + 1) * PAGE_SIZE;
         uint64_t frame;
         if (!map_user_page(as, va, ELF_SEG_R | ELF_SEG_W, &frame)) {
             return false;
         }
-        if (i == 0) {
-            top_frame = frame;
-        }
     }
-    /* ADR 0008: rsp 16-byte aligned, pointing at argc = 0, then a NULL argv
-     * terminator and a NULL envp terminator (already zero). */
-    *rsp = USER_STACK_TOP - 32;
-    (void)top_frame;
+    uint64_t sp = USER_STACK_TOP;
+    uint64_t ptrs[PROC_MAX_ARGS + 3];
+    for (size_t i = argc; i > 0; i--) {
+        size_t len = strlen(argv[i - 1]) + 1;
+        sp -= len;
+        if (!copy_to_space(as, sp, argv[i - 1], len)) {
+            return false;
+        }
+        ptrs[i] = sp; /* ptrs[0] is argc */
+    }
+    ptrs[0] = argc;
+    ptrs[argc + 1] = 0; /* argv terminator */
+    ptrs[argc + 2] = 0; /* envp terminator */
+    size_t words = argc + 3;
+    sp &= ~15ull;
+    sp -= words * 8;
+    sp &= ~15ull;
+    if (!copy_to_space(as, sp, ptrs, words * 8)) {
+        return false;
+    }
+    *rsp = sp;
     return true;
 }
 
-int process_spawn(const char *name, const void *elf, size_t size, const char **why)
+static struct process *procs[PROC_MAX];
+
+struct process *process_find(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (procs[i] != NULL && procs[i]->pid == pid) {
+            return procs[i];
+        }
+    }
+    return NULL;
+}
+
+int process_spawn(const char *name, const void *elf, size_t size, const char *const *argv,
+                  size_t argc, int ppid, const char **why)
 {
     struct elf_image img;
     *why = elf_parse(elf, size, &img);
     if (*why != NULL) {
         return -HY_EINVAL;
+    }
+    if (argc > PROC_MAX_ARGS) {
+        *why = "too many arguments";
+        return -HY_EINVAL;
+    }
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX && slot < 0; i++) {
+        if (procs[i] == NULL) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        *why = "process table full";
+        return -HY_ENOMEM;
     }
 
     struct process *p = kzalloc(sizeof *p);
@@ -188,7 +252,7 @@ int process_spawn(const char *name, const void *elf, size_t size, const char **w
     uint64_t user_rsp = 0;
 
     if (p == NULL || t == NULL || as == 0 || kstack == 0 ||
-        !load_segments(as, elf, &img) || !setup_user_stack(as, &user_rsp)) {
+        !load_segments(as, elf, &img) || !setup_user_stack(as, argv, argc, &user_rsp)) {
         *why = "out of memory";
         if (as != 0) {
             vmm_destroy_user_space(as);
@@ -202,12 +266,14 @@ int process_spawn(const char *name, const void *elf, size_t size, const char **w
     }
 
     p->pid = next_pid++;
+    p->ppid = ppid;
     size_t n = strlen(name);
     if (n >= PROC_NAME_MAX) {
         n = PROC_NAME_MAX - 1;
     }
     memcpy(p->name, name, n);
     p->space = as;
+    p->thread = t;
 
     /* The first run of the thread "returns" from this frame into ring 3. */
     struct interrupt_frame *f = (struct interrupt_frame *)(kstack - sizeof *f);
@@ -226,38 +292,58 @@ int process_spawn(const char *name, const void *elf, size_t size, const char **w
     t->process = p;
 
     uint64_t flags = cpu_save_flags_cli();
-    live_processes++;
+    procs[slot] = p;
     cpu_restore_flags(flags);
     insert_thread(t);
 
-    kprintf("[proc] pid %d (%s) created, entry %p\n", p->pid, p->name, (void *)img.entry);
+    klog("[proc] pid %d (%s) created, entry %p\n", p->pid, p->name, (void *)img.entry);
     return p->pid;
+}
+
+void thread_wake(struct thread *t)
+{
+    if (t != NULL && t->state == THREAD_BLOCKED) {
+        t->state = THREAD_READY;
+    }
+}
+
+/* A parent blocked in wait() re-runs the call when one of its children
+ * has been reaped; wake it so it checks again. */
+static void wake_parent(struct process *child)
+{
+    struct process *parent = process_find(child->ppid);
+    if (parent != NULL && !parent->zombie) {
+        thread_wake(parent->thread);
+    }
 }
 
 struct interrupt_frame *process_exit_current(struct interrupt_frame *frame, int status)
 {
     struct process *p = current->process;
     ASSERT(p != NULL);
+    if (p->pid == 1) {
+        panic("init (pid 1) exited with status %d", status);
+    }
     p->exit_status = status;
+    p->zombie = true;
     current->state = THREAD_DEAD;
-    kprintf("[proc] pid %d (%s) exited with status %d\n", p->pid, p->name, status);
-    return sched_switch(frame);
-}
-
-static void free_thread(struct thread *t)
-{
-    struct process *p = t->process;
-    vmm_free_kernel_stack(t->kstack_top, t->kstack_pages);
-    if (p != NULL) {
-        for (int i = 0; i < PROC_MAX_FILES; i++) {
-            if (p->files[i] != NULL) {
-                file_release(p->files[i]);
+    for (int i = 0; i < PROC_MAX_FILES; i++) {
+        if (p->files[i] != NULL) {
+            file_release(p->files[i]);
+            p->files[i] = NULL;
+        }
+    }
+    /* Orphans go to init, which reaps them (ADR 0010). */
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (procs[i] != NULL && procs[i]->ppid == p->pid) {
+            procs[i]->ppid = 1;
+            if (procs[i]->reaped) {
+                wake_parent(procs[i]);
             }
         }
-        vmm_destroy_user_space(p->space);
-        kfree(p);
     }
-    kfree(t);
+    klog("[proc] pid %d (%s) exited with status %d\n", p->pid, p->name, status);
+    return sched_switch(frame);
 }
 
 size_t process_reap(void)
@@ -272,9 +358,6 @@ size_t process_reap(void)
             if (prev->next->state == THREAD_DEAD) {
                 victim = prev->next;
                 prev->next = victim->next;
-                if (victim->process != NULL) {
-                    live_processes--;
-                }
                 break;
             }
         }
@@ -282,12 +365,53 @@ size_t process_reap(void)
         if (victim == NULL) {
             return freed;
         }
-        free_thread(victim);
+        struct process *p = victim->process;
+        vmm_free_kernel_stack(victim->kstack_top, victim->kstack_pages);
+        vmm_destroy_user_space(p->space);
+        kfree(victim);
+
+        /* The process stays a zombie (pid, status) until wait(). */
+        flags = cpu_save_flags_cli();
+        p->space = 0;
+        p->thread = NULL;
+        p->reaped = true;
+        wake_parent(p);
+        cpu_restore_flags(flags);
         freed++;
     }
 }
 
+int process_wait(int pid, int *status, bool *must_block)
+{
+    struct process *self = current->process;
+    bool any_child = false;
+    *must_block = false;
+    for (int i = 0; i < PROC_MAX; i++) {
+        struct process *c = procs[i];
+        if (c == NULL || c->ppid != self->pid || (pid != -1 && c->pid != pid)) {
+            continue;
+        }
+        any_child = true;
+        if (c->reaped) {
+            int found = c->pid;
+            *status = c->exit_status;
+            procs[i] = NULL;
+            kfree(c);
+            return found;
+        }
+    }
+    if (!any_child) {
+        return -HY_ECHILD;
+    }
+    *must_block = true;
+    return 0;
+}
+
 size_t process_count(void)
 {
-    return live_processes;
+    size_t n = 0;
+    for (int i = 0; i < PROC_MAX; i++) {
+        n += procs[i] != NULL;
+    }
+    return n;
 }

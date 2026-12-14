@@ -48,7 +48,8 @@ void *vmm_map_mmio(uint64_t phys, size_t size);
 uint64_t vmm_alloc_kernel_stack(size_t pages);
 
 /* Unmap and free a stack from vmm_alloc_kernel_stack. Its virtual range
- * is not reused, so a stale pointer into it faults. */
+ * is kept for the next stack of the same size; until then a stale pointer
+ * into it faults. */
 void vmm_free_kernel_stack(uint64_t top, size_t pages);
 
 /* New user address space sharing the kernel half (H3). */

@@ -12,18 +12,28 @@
 
 #define PROC_NAME_MAX 32
 #define PROC_MAX_FILES 16
+#define PROC_MAX 64      /* processes, zombies included */
+#define PROC_MAX_ARGS 32
+#define PROC_ARGS_BYTES 4096
 
 enum thread_state {
     THREAD_READY,
     THREAD_RUNNING,
     THREAD_SLEEPING,
+    THREAD_BLOCKED, /* waiting for an event (input, a child); see thread_wake */
     THREAD_DEAD,
 };
 
 struct file;
 
+struct thread;
+
 struct process {
     int pid;
+    int ppid;         /* 0 for init */
+    bool zombie;      /* exited, waiting to be collected by wait() */
+    bool reaped;      /* zombie whose memory has been freed */
+    struct thread *thread;
     char name[PROC_NAME_MAX];
     address_space_t space;
     int exit_status;
@@ -51,18 +61,30 @@ struct thread *sched_current(void);
  * and return the frame to resume. Called with interrupts disabled. */
 struct interrupt_frame *sched_switch(struct interrupt_frame *frame);
 
-/* Create a process from an in-memory ELF image (ADR 0008 program ABI).
- * Returns its pid, or a negative HY_E* code with *why set. */
-int process_spawn(const char *name, const void *elf, size_t size, const char **why);
+/* Create a process from an in-memory ELF image (ADR 0008 program ABI)
+ * with the given arguments (ADR 0010). Returns its pid, or a negative
+ * HY_E* code with *why set. */
+int process_spawn(const char *name, const void *elf, size_t size, const char *const *argv,
+                  size_t argc, int ppid, const char **why);
+
+struct process *process_find(int pid);
 
 /* End the current process with `status` and switch away. */
 struct interrupt_frame *process_exit_current(struct interrupt_frame *frame, int status);
 
-/* Free dead threads and their processes. Must run on a thread that is not
- * being freed (the boot thread). Returns how many were freed. */
+/* Free the memory of exited processes (they stay zombies until wait()).
+ * Runs on the boot thread. Returns how many were freed. */
 size_t process_reap(void);
 
-/* User processes not yet reaped. */
+/* Collect an exited child of the current process (pid or -1 for any).
+ * Returns its pid, -HY_ECHILD, or 0 with *must_block set when children
+ * exist but none has exited yet. */
+int process_wait(int pid, int *status, bool *must_block);
+
+/* Make a blocked thread runnable. Interrupts must be off. */
+void thread_wake(struct thread *t);
+
+/* Entries in the process table (zombies included). */
 size_t process_count(void);
 
 #endif

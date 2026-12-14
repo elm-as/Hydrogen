@@ -12,6 +12,7 @@
 #include "mm/vmm.h"
 #include "proc/proc.h"
 #include "proc/syscall.h"
+#include "console/tty.h"
 #include "fs/path.h"
 #include "fs/vfs.h"
 #include "lib/string.h"
@@ -22,6 +23,11 @@
 #define WRITE_MAX (64 * 1024)
 #define IO_MAX (1024 * 1024)
 #define FIRST_FILE_FD 3
+#define SPAWN_IMAGE_MAX (16u * 1024 * 1024)
+
+/* Internal result: the call cannot finish now. The thread blocks and the
+ * call runs again from the start when the thread is woken (ADR 0010). */
+#define RESTART_CALL 0x7FFFFFFFFFFFFFFFll
 
 bool user_range_ok(uint64_t addr, uint64_t len, bool writable)
 {
@@ -136,7 +142,17 @@ static int64_t sys_open(uint64_t upath, uint64_t flags)
 static int64_t sys_read(uint64_t fd, uint64_t buf, uint64_t len)
 {
     if (fd == 0) {
-        return 0; /* no console input before H5 */
+        if (!user_range_ok(buf, len, true)) {
+            return -HY_EFAULT;
+        }
+        char line[256];
+        bool block;
+        int64_t n = tty_read(line, len < sizeof line ? len : sizeof line, &block);
+        if (block) {
+            return RESTART_CALL;
+        }
+        memcpy((void *)(uintptr_t)buf, line, (size_t)n);
+        return n;
     }
     struct file *f = fd_file(fd);
     if (f == NULL || (f->flags & HY_O_ACCMODE) == HY_O_WRONLY) {
@@ -303,6 +319,103 @@ static int64_t sys_unlink(uint64_t upath)
     return r;
 }
 
+/* ---- Programs (ADR 0010) ------------------------------------------- */
+
+static int64_t sys_spawn(uint64_t upath, uint64_t uargv)
+{
+    char path[HY_PATH_MAX + 1];
+    int r = user_path(upath, path);
+    if (r != 0) {
+        return r;
+    }
+    /* Arguments: copied into one kernel buffer before anything else. */
+    char *text = kmalloc(PROC_ARGS_BYTES);
+    const char *argv[PROC_MAX_ARGS];
+    size_t argc = 0, used = 0;
+    if (text == NULL) {
+        return -HY_ENOMEM;
+    }
+    for (;; argc++) {
+        uint64_t slot = uargv + argc * 8;
+        if (uargv == 0) {
+            break;
+        }
+        if (!user_range_ok(slot, 8, false)) {
+            kfree(text);
+            return -HY_EFAULT;
+        }
+        uint64_t s = *(const uint64_t *)(uintptr_t)slot;
+        if (s == 0) {
+            break;
+        }
+        if (argc == PROC_MAX_ARGS) {
+            kfree(text);
+            return -HY_EINVAL;
+        }
+        argv[argc] = text + used;
+        for (;;) {
+            if (used == PROC_ARGS_BYTES) {
+                kfree(text);
+                return -HY_EINVAL;
+            }
+            if (!user_range_ok(s, 1, false)) {
+                kfree(text);
+                return -HY_EFAULT;
+            }
+            char c = *(const char *)(uintptr_t)s++;
+            text[used++] = c;
+            if (c == '\0') {
+                break;
+            }
+        }
+    }
+
+    struct vnode *v;
+    if ((r = vfs_lookup(path, &v)) != 0) {
+        kfree(text);
+        return r;
+    }
+    if (v->type != HY_TYPE_FILE || v->size > SPAWN_IMAGE_MAX) {
+        r = v->type != HY_TYPE_FILE ? -HY_EISDIR : -HY_ENOMEM;
+        vnode_put(v);
+        kfree(text);
+        return r;
+    }
+    uint8_t *image = kmalloc(v->size + 1);
+    int64_t got = image != NULL ? v->fs->ops->read(v, 0, image, v->size) : -HY_ENOMEM;
+    size_t size = v->size;
+    vnode_put(v);
+    if (got != (int64_t)size) {
+        kfree(image);
+        kfree(text);
+        return got < 0 ? got : -HY_EIO;
+    }
+    size_t name_len;
+    size_t name_at = path_split_last(path, &name_len);
+    const char *why;
+    r = process_spawn(path + name_at, image, size, argv, argc, sched_current()->process->pid, &why);
+    kfree(image);
+    kfree(text);
+    return r;
+}
+
+static int64_t sys_wait(int64_t pid, uint64_t ustatus)
+{
+    if (ustatus != 0 && !user_range_ok(ustatus, sizeof(int32_t), true)) {
+        return -HY_EFAULT;
+    }
+    int status = 0;
+    bool block;
+    int r = process_wait((int)pid, &status, &block);
+    if (block) {
+        return RESTART_CALL;
+    }
+    if (r > 0 && ustatus != 0) {
+        *(int32_t *)(uintptr_t)ustatus = status;
+    }
+    return r;
+}
+
 static int64_t sys_write(uint64_t fd, uint64_t buf, uint64_t len)
 {
     if (fd >= FIRST_FILE_FD) {
@@ -376,9 +489,24 @@ struct interrupt_frame *syscall_dispatch(struct interrupt_frame *f)
     case HY_SYS_UNLINK:
         ret = sys_unlink(a0);
         break;
+    case HY_SYS_SPAWN:
+        ret = sys_spawn(a0, a1);
+        break;
+    case HY_SYS_WAIT:
+        ret = sys_wait((int64_t)a0, a1);
+        break;
+    case HY_SYS_GETPPID:
+        ret = t->process->ppid;
+        break;
     default:
         ret = -HY_ENOSYS;
         break;
+    }
+    if (ret == RESTART_CALL) {
+        /* Block, then execute the same syscall instruction again. */
+        f->rip -= 2;
+        t->state = THREAD_BLOCKED;
+        return sched_switch(f);
     }
     f->rax = (uint64_t)ret;
     return f;

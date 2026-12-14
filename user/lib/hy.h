@@ -45,6 +45,13 @@ long hy_stat(const char *path, struct hy_stat *st);
 long hy_seek(int fd, int64_t offset, int whence);
 long hy_mkdir(const char *path);
 long hy_unlink(const char *path);
+long hy_spawn(const char *path, const char *const *argv);
+long hy_wait(long pid, int *status);
+long hy_getppid(void);
+
+/* Small helpers. */
+int hy_streq(const char *a, const char *b);
+void hy_puts(const char *s); /* to fd 1, no newline added */
 
 /* printf to fd 1 (see kernel/src/lib/format.h for the supported subset). */
 void hy_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

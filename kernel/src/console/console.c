@@ -35,3 +35,21 @@ void kprintf(const char *fmt, ...)
     va_end(ap);
     cpu_restore_flags(flags);
 }
+
+static void emit_serial(char c, void *ctx)
+{
+    (void)ctx;
+    serial_putc(c);
+}
+
+/* Diagnostics that would clutter the screen (process lifecycle): serial
+ * log only. */
+void klog(const char *fmt, ...)
+{
+    va_list ap;
+    uint64_t flags = cpu_save_flags_cli();
+    va_start(ap, fmt);
+    format_v(emit_serial, NULL, fmt, ap);
+    va_end(ap);
+    cpu_restore_flags(flags);
+}

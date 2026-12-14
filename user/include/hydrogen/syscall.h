@@ -29,7 +29,11 @@
 #define HY_SYS_SEEK        11
 #define HY_SYS_MKDIR       12
 #define HY_SYS_UNLINK      13
-#define HY_SYS_COUNT       14
+/* H5: programs (ADR 0010). */
+#define HY_SYS_SPAWN       14
+#define HY_SYS_WAIT        15
+#define HY_SYS_GETPPID     16
+#define HY_SYS_COUNT       17
 
 /* open() flags (ADR 0009). */
 #define HY_O_RDONLY  0x0
@@ -70,6 +74,7 @@ struct hy_stat {
 #define HY_ENOENT  2  /* no such file or directory */
 #define HY_EIO     5  /* input/output error */
 #define HY_EBADF   9  /* bad file descriptor */
+#define HY_ECHILD  10 /* no child process to wait for */
 #define HY_ENOMEM  12 /* out of memory */
 #define HY_EFAULT  14 /* bad user address */
 #define HY_EEXIST  17 /* already exists */

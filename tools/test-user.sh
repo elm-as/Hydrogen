@@ -54,7 +54,7 @@ check "pong exit status 7 reported" 'has "\(pong\) exited with status 7"'
 check "system kept running after the kill" \
     '[ "$(line_of "\(badptr\) killed")" -lt "$(line_of "HYDROGEN_BOOT_OK")" ]'
 check "no frame or heap leak after all programs exit" \
-    'has "programs finished; leaked 0 frames, 0 heap bytes"'
+    'has "only init left; leaked 0 frames, 0 heap bytes"'
 
 if [ "$failures" -ne 0 ]; then
     echo "test-user: FAIL ($failures check(s)); user-mode lines of the log:" >&2

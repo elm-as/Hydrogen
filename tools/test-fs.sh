@@ -49,7 +49,7 @@ check "/etc/motd read from the initramfs" 'grep -qE "^\[fstest\] /etc/motd: Welc
 check "files created on /data are listed" 'grep -qE "^\[fstest\] ls /data/hydrogen/work: (data\.bin Second File\.txt|Second File\.txt data\.bin)" <<<"$log1"'
 check "first boot on this disk" 'grep -qE "^\[fstest\] boot 1 on this disk" <<<"$log1"'
 check "every fstest check passed" 'grep -qE "^\[fstest\] all checks passed" <<<"$log1" && ! grep -q "\[fstest\] FAIL" <<<"$log1"'
-check "no leak after the programs exit" 'grep -qE "leaked 0 frames, 0 heap bytes" <<<"$log1"'
+check "no leak after the programs exit" 'grep -qE "only init left; leaked 0 frames, 0 heap bytes" <<<"$log1"'
 
 check "boot 2 reaches HYDROGEN_BOOT_OK" 'boot 2'
 log2="$(cat "$work/fs-boot2.log" 2>/dev/null || true)"

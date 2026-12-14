@@ -181,17 +181,38 @@ void *vmm_map_mmio(uint64_t phys, size_t size)
     return (void *)(uintptr_t)(va + (phys - base));
 }
 
+/* Freed stack ranges, reused by later stacks of the same size so that
+ * creating and destroying threads does not grow the page tables. */
+#define STACK_SLOTS 64
+static struct {
+    uint64_t top;
+    size_t pages;
+} free_stacks[STACK_SLOTS];
+static size_t free_stack_count;
+
 uint64_t vmm_alloc_kernel_stack(size_t pages)
 {
     uint64_t flags = cpu_save_flags_cli();
-    uint64_t guard = stack_next;
-    uint64_t bottom = guard + PAGE_SIZE;
-    stack_next = bottom + pages * PAGE_SIZE;
+    uint64_t top = 0;
+    for (size_t i = 0; i < free_stack_count; i++) {
+        if (free_stacks[i].pages == pages) {
+            top = free_stacks[i].top;
+            free_stacks[i] = free_stacks[--free_stack_count];
+            break;
+        }
+    }
+    if (top == 0) {
+        uint64_t bottom = stack_next + PAGE_SIZE; /* guard page below */
+        stack_next = bottom + pages * PAGE_SIZE;
+        top = stack_next;
+        if (stack_next > KERNEL_STACK_LIMIT) {
+            cpu_restore_flags(flags);
+            return 0;
+        }
+    }
     cpu_restore_flags(flags);
 
-    if (stack_next > KERNEL_STACK_LIMIT) {
-        return 0;
-    }
+    uint64_t bottom = top - pages * PAGE_SIZE;
     for (size_t i = 0; i < pages; i++) {
         uint64_t frame = pmm_alloc();
         if (frame == 0 || !vmm_map(kernel_pml4, bottom + i * PAGE_SIZE, frame,
@@ -199,7 +220,7 @@ uint64_t vmm_alloc_kernel_stack(size_t pages)
             return 0;
         }
     }
-    return bottom + pages * PAGE_SIZE;
+    return top;
 }
 
 void vmm_free_kernel_stack(uint64_t top, size_t pages)
@@ -210,6 +231,13 @@ void vmm_free_kernel_stack(uint64_t top, size_t pages)
             pmm_free(pa);
         }
     }
+    uint64_t flags = cpu_save_flags_cli();
+    if (free_stack_count < STACK_SLOTS) {
+        free_stacks[free_stack_count].top = top;
+        free_stacks[free_stack_count].pages = pages;
+        free_stack_count++;
+    }
+    cpu_restore_flags(flags);
 }
 
 address_space_t vmm_create_user_space(void)

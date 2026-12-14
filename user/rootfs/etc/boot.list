@@ -5,3 +5,4 @@
 /bin/isolate
 /bin/badptr
 /bin/fstest
+/bin/spawntest

@@ -136,6 +136,11 @@ void fb_console_putc(char c)
     case '\r':
         col = 0;
         return;
+    case '\b':
+        if (col > 0) {
+            col--;
+        }
+        return;
     case '\t':
         do {
             fb_console_putc(' ');
