@@ -1,0 +1,6 @@
+# Shell scripts, Makefiles and configs must keep LF line endings on Windows checkouts.
+* text=auto eol=lf
+*.fd binary
+*.EFI binary
+*.bin binary
+*.cmd text eol=crlf

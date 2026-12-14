@@ -1,0 +1,109 @@
+# Hydrogen Testing Strategy
+
+## 1. Principles
+A successful compilation is not proof of correctness. Every milestone must have observable acceptance criteria and reproducible test commands.
+
+## 2. Test layers
+### Host-side tests
+Use host-executable tests for pure algorithms where practical:
+- Parsers and format readers.
+- Data structures.
+- Compiler frontend.
+- Filesystem metadata logic.
+- Utility functions that do not depend on privileged instructions.
+
+Host tests must not be confused with target-kernel tests.
+
+### Build tests
+- Clean build from a fresh checkout.
+- Verify expected ELF format and architecture.
+- Verify linker sections and symbols.
+- Verify ISO contents.
+- Treat warnings as errors where practical, with documented exceptions.
+
+### QEMU integration tests
+- UEFI boot.
+- Serial boot markers.
+- Exception handling.
+- Memory allocation.
+- Interrupt/timer behavior.
+- User-mode transition.
+- Syscalls.
+- ELF loading.
+- Filesystem operations.
+- Input and graphics.
+- Application launch and exit.
+
+### Regression tests
+Every fixed bug should, where feasible, gain a regression test. Preserve a known-good boot smoke test throughout development.
+
+## 3. Debugging
+Development builds should retain symbols. Provide a QEMU debug target that pauses the guest and exposes a GDB connection. Keep serial logging available even after graphical output exists.
+
+## 4. Test result reporting
+For each run, record:
+- Exact command.
+- Tool versions.
+- Exit status.
+- Relevant output.
+- Pass/fail result.
+- Known environmental limitations.
+
+Never report a test as passed if it was not executed or if its result is ambiguous.
+
+## 5. H0 test targets
+| Target | Script | What it proves |
+|---|---|---|
+| `make toolchain` | `tools/check-toolchain.sh` | Every host tool is present at its pinned version; UEFI firmware found. |
+| `make test-static` | `tools/check-kernel.sh`, `tools/check-iso.sh` | Kernel is a static ELF64 x86-64 executable, entry `kmain` at or above `0xffffffff80000000`, Limine request section and debug info present, no W+X segment. ISO holds exactly the five expected files and a UEFI El Torito image. |
+| `make test-boot` | `tools/test-boot.sh` | QEMU (q35, edk2) boots the ISO through Limine and the kernel prints `HYDROGEN_BOOT_OK` on COM1. Fails on `HYDROGEN_BOOT_FAILED`, early QEMU exit or timeout. |
+| `make test-gdb` | `tools/test-gdb.sh` | QEMU starts paused (CPU on the reset vector, no kernel output), GDB attaches, a hardware breakpoint stops in `kmain` before the kernel prints its marker. |
+| `make test-negative` | `tools/test-negative.sh` | The harness can fail: wrong marker, ISO without kernel, ISO content check and ELF check on wrong inputs must all report FAIL. |
+| `make test-repro` | `tools/test-repro.sh` | Two independent builds produce byte-identical `hydrogen.elf` and `hydrogen.iso`. |
+| `make test` | all of the above | Full H0 gate. |
+
+## 6. H0 acceptance checklist
+- [x] Toolchain versions documented and pinned (ADR 0006, `tools/versions.sh`).
+- [x] Clean build succeeds (`make distclean && make test`).
+- [x] Kernel artifact is ELF64 x86-64.
+- [x] Limine configuration is validated (boot test reaches the kernel with base revision 6).
+- [x] ISO is generated reproducibly.
+- [x] QEMU boots through UEFI.
+- [x] Serial output is captured.
+- [x] GDB can attach to paused QEMU.
+- [x] Build and run instructions are documented (`docs/BUILDING.md`).
+- [ ] ADR 0002 and ADR 0006 approved by the maintainer.
+
+## 7. Recorded results
+### 2026-12-14, Windows 11 Pro (build 26300), MSYS2 UCRT64 via `hmake.cmd`
+Command (PowerShell): `hmake distclean`, then `hmake test` twice. Exit status 0 both times (144 s and 126 s).
+
+Tools: clang/ld.lld/llvm 22.1.8 (MSYS2 UCRT64), GNU make 4.4.1, xorriso 1.5.6, QEMU 11.1.0 (v11.1.0-12130-ge470268ff4) with its bundled edk2, GDB 17.2, Limine 12.11.3.
+
+| Target | Run 1 | Run 2 | Notes |
+|---|---|---|---|
+| toolchain | PASS | PASS | all pins matched |
+| test-static | PASS | PASS | 10/10 ELF checks; ISO 5 files + UEFI image |
+| test-boot | PASS (15 s) | PASS (11 s) | first serial byte after 9 to 11 s: firmware start-up |
+| test-gdb | PASS | PASS | stopped at `kmain + 4` |
+| test-negative | PASS | PASS | 4/4 failure cases detected |
+| test-repro | PASS | PASS | ELF and ISO byte-identical across two builds |
+
+Serial output of a successful boot (Limine's cursor escape codes removed):
+```
+BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " ...
+limine: Loading executable `boot():/boot/hydrogen.elf`...
+limine: Base revision:   6
+Hydrogen 0.0.0-h0 (x86-64, UEFI, Limine)
+[boot] kernel entry reached, kmain at 0xffffffff80001360
+[boot] Limine base revision 6 accepted
+[boot] HYDROGEN_BOOT_OK
+[boot] nothing else to do yet, halting
+```
+
+### Failure found and fixed the same day
+Earlier runs from Git Bash failed intermittently: one boot test saw no serial output in 120 s and runs took up to 699 s. Cause: Git Bash (MSYS runtime 3.6.9) running MSYS2 tools (runtime 3.6.10), which mixed the two runtimes and stalled process creation for minutes. Fix: `hmake.cmd` launches MSYS2 bash from a native process, and `tools/env.sh` refuses Git Bash. Also fixed: killing the shell pid did not always stop the native QEMU, so test scripts now stop QEMU by the pid it writes with `-pidfile` and check that it is gone.
+
+Known limitations:
+- Limine's serial output uses terminal cursor-positioning sequences, which make raw logs noisy.
+- Only QEMU has been tested. No physical hardware yet.

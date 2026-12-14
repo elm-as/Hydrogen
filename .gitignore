@@ -1,0 +1,6 @@
+# Build outputs and downloaded dependencies never live in source directories.
+/build/
+*.iso
+*.o
+*.d
+*.elf
